@@ -1,7 +1,7 @@
 // Vartanime — React Native (Expo SDK 57) web/native app.
 // Port pixel-faithful; backend Python (vartanime/server.py) nyaji app/dist (RN web).
 // React web Vite lama (ui/) sudah dihapus.
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
   Animated, BackHandler, Modal, Platform, Pressable, ScrollView,
@@ -57,6 +57,18 @@ interface AnimeState {
   episodes: Ep[]
 }
 
+// Konteks episode aktif buat history tracking (dikirim player -> backend).
+interface ProgressCtx {
+  provider: string
+  series_url: string
+  title: string
+  image: string
+  anilist_id?: string | null
+  ep_url: string
+  ep_title: string
+  ep_index: number
+}
+
 export default function App() {
   const { width } = useWindowDimensions()
   return (
@@ -88,6 +100,7 @@ function AppInner() {
   const [stream, setStream] = useState<string | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
   const [currentEpIdx, setCurrentEpIdx] = useState<number | null>(null)
+  const [progressCtx, setProgressCtx] = useState<ProgressCtx | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
@@ -221,9 +234,27 @@ function AppInner() {
 
   const pickCandidate = (prov: string, url: string) => openDetail(null, prov, url).catch(() => {})
 
+  // Rakit konteks history buat episode yang lagi diputar — identitasnya
+  // series_url+ep_url provider (stabil lintas jalur buka anime).
+  const mkProgressCtx = (epIdx: number): ProgressCtx | null => {
+    if (!anime || epIdx < 0 || epIdx >= anime.episodes.length) return null
+    const ep = anime.episodes[epIdx]
+    return {
+      provider: anime.provider,
+      series_url: anime.url,
+      title: (anime.info.title || anime.item?.title || '').replace(/\s+Subtitle Indonesia.*$/i, ''),
+      image: anime.item?.image_full || anime.item?.image || anime.info.image || '',
+      anilist_id: anime.item?.id ?? null,
+      ep_url: ep.url,
+      ep_title: ep.title,
+      ep_index: epIdx,
+    }
+  }
+
   const handlePlay = async (url: string, label: string, epIdx?: number) => {
     // Langsung pindah ke halaman nonton — loading resolve stream di player.
-    if (epIdx !== undefined) setCurrentEpIdx(epIdx)
+    if (epIdx !== undefined) { setCurrentEpIdx(epIdx); setProgressCtx(mkProgressCtx(epIdx)) }
+    else setProgressCtx(null)
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
       const r = await api.play(url, label)
@@ -237,6 +268,7 @@ function AppInner() {
     if (!anime || idx < 0 || idx >= anime.episodes.length) return
     const ep = anime.episodes[idx]
     setCurrentEpIdx(idx)
+    setProgressCtx(mkProgressCtx(idx))
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
       const res = await api.downloads(ep.url, anime.provider)
@@ -289,7 +321,8 @@ function AppInner() {
         )}
         {view === 'player' && (
           <PlayerView stream={stream} error={streamError} onBack={() => setView('anime')}
-                      episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp} />
+                      episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
+                      progressCtx={progressCtx} />
         )}
         {view === 'home' && <Footer onJump={label => scrollRef.current?.scrollTo({ y: sectionY[label] || 0, animated: true })} onNavigate={setView} />}
       </ScrollView>
@@ -1304,9 +1337,10 @@ interface PlayerViewProps {
   episodes: Ep[]
   currentEpIdx: number | null
   onPlayEp: (idx: number) => void
+  progressCtx: ProgressCtx | null
 }
 
-function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp }: PlayerViewProps) {
+function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx }: PlayerViewProps) {
   const hasPrev = (currentEpIdx ?? 0) > 0
   const hasNext = currentEpIdx !== null && currentEpIdx < episodes.length - 1
   const ep = currentEpIdx !== null ? episodes[currentEpIdx] : null
@@ -1324,7 +1358,7 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp }:
               <Text style={s.hint}>Menghubungi server…</Text>
             </View>
           )
-          : <VideoCore stream={stream} />}
+          : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} progressCtx={progressCtx} />}
       {episodes.length > 1 && currentEpIdx !== null && (
         <View style={s.epNav}>
           <Btn ghost small disabled={loading || !hasPrev}
@@ -1367,8 +1401,66 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp }:
 }
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
-function VideoCore({ stream }: { stream: string }) {
-  const player = useVideoPlayer(stream, p => { p.loop = false; p.play() })
+function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: ProgressCtx | null }) {
+  const player = useVideoPlayer(stream, p => { p.loop = false; p.timeUpdateEventInterval = 5; p.play() })
+  const ctxRef = useRef<ProgressCtx | null>(progressCtx)
+  ctxRef.current = progressCtx
+  const posRef = useRef(0)
+  const durRef = useRef(0)
+  const sentRef = useRef(-1) // posisi terakhir yang udah dikirim (cegah duplikat)
+  const readyRef = useRef(false) // resume-check selesai — sebelum itu jangan kirim progress ~0
+
+  // Kirim progress ke backend; best-effort (gagal jaringan = diam aja,
+  // posisi terakhir tetap aman di flush berikutnya).
+  const sendProgress = useCallback((position: number, duration: number) => {
+    const ctx = ctxRef.current
+    if (!ctx || !readyRef.current) return
+    if (Math.abs(position - sentRef.current) < 1) return
+    sentRef.current = position
+    api.historyProgress({
+      provider: ctx.provider, series_url: ctx.series_url, title: ctx.title,
+      image: ctx.image, anilist_id: ctx.anilist_id ?? null,
+      ep_url: ctx.ep_url, ep_title: ctx.ep_title, ep_index: ctx.ep_index,
+      position_sec: position, duration_sec: duration,
+    }).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const subs = [
+      player.addListener('timeUpdate', payload => {
+        posRef.current = payload.currentTime
+        durRef.current = player.duration || durRef.current
+        sendProgress(payload.currentTime, player.duration)
+        // Resume sekali: durasi pertama diketahui + belum pernah seek sesi ini.
+        if (!readyRef.current && player.duration > 0) {
+          readyRef.current = true
+          const ctx = ctxRef.current
+          if (ctx) {
+            api.historyResume(ctx.provider, ctx.series_url, ctx.ep_url, ctx.ep_index)
+              .then(r => {
+                const p = r.position_sec ?? 0
+                if (r.status !== 'completed' && p > 30 && p < player.duration * 0.95 && Math.abs(player.currentTime - p) > 5) {
+                  player.currentTime = p
+                  posRef.current = p
+                  sentRef.current = -1
+                }
+              }).catch(() => {})
+          }
+        }
+      }),
+      player.addListener('playToEnd', () => {
+        sendProgress(player.duration, player.duration)
+      }),
+      player.addListener('playingChange', payload => {
+        if (!payload.isPlaying) sendProgress(posRef.current, durRef.current)
+      }),
+    ]
+    return () => { subs.forEach(s2 => s2.remove()) }
+  }, [player, sendProgress])
+
+  // Flush terakhir pas unmount/pindah episode (VideoCore di-remount per ep_url).
+  useEffect(() => () => { sendProgress(posRef.current, durRef.current) }, [sendProgress])
+
   return <VideoView player={player} style={s.video} contentFit="contain" nativeControls />
 }
 
