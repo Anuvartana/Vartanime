@@ -69,6 +69,7 @@ npx expo start           # a = emulator Android, w = web, scan QR = HP
 ## 🧩 Fitur
 
 - ✅ **Search & stream in-app** — cari anime, pilih episode, langsung putar
+- ✅ **Riwayat nonton** — lanjutkan dari detik terakhir, badge episode selesai (SQLite lokal)
 - ✅ **Multi-provider** — Otakudesu + Anoboy lewat plugin system 🔌
 - ✅ **Auto decrypt** — PixelDrain, Mega (AES-128 CTR pure Python), GDrive/xtwap resolver
 - ✅ **Katalog & discovery** — trending/seasonal/ongoing/genre dari AniList
