@@ -9,7 +9,7 @@ import re
 _MAP_FILE = os.path.join(os.path.expanduser("~"), ".vartanime", "map.json")
 # Bump tiap scorer/ladder di file ini berubah → entry cache lama (yang bisa
 # ngarah ke season/entry salah) otomatis diabaikan tanpa migrasi manual.
-_MAP_VER = 'v4|'
+_MAP_VER = 'v6|'
 _map = {}
 try:
   with open(_MAP_FILE) as f:
@@ -42,6 +42,17 @@ def _norm(s):
   return ' '.join(s.split())
 
 
+def _bracket_alias(s):
+  # Animasu-style "[ English Title ]" suffix carries the alias the AniList
+  # query uses: "Ore dake Level Up na Ken [ Solo Leveling ]" must score
+  # against "Solo Leveling", not the romaji head. Return the bracket text
+  # (normalized like _norm's tail) or '' when there's no [ ... ] group.
+  m = re.search(r'\[([^\]]+)\]', s or '')
+  if not m:
+    return ''
+  return _norm(m.group(1))
+
+
 def _seasons(s):
   # Nomor season/part/cour dari judul mentah ("2nd Season", "Season 2",
   # "S2", "Part 2"). Dipakai buat nolak match antar-season di _score.
@@ -71,9 +82,59 @@ def _variants(title):
 _SEASON_RE = re.compile(r'\b(?:\d+(?:st|nd|rd|th)\s+season|season\s*\d+|s\d+|part\s*\d+|cour\s*\d+)\b', re.I)
 
 
-def _score(a, b):
+def _score(a, b, b_url=''):
   raw_a, raw_b = a, b
-  a, b = _norm(a), _norm(b)
+  # Kandidat punya alias Inggris dalam [ ... ] ("Ore dake Level Up na Ken
+  # [ Solo Leveling ]") → skor juga lawan alias itu, ambil yang terbaik.
+  # Tanpa ini F1 ketekan token romaji dan spin-off berbahasa Inggris
+  # (Solo Leveling: ReAwakening) yang menang padahal isinya movie.
+  b_alias = _bracket_alias(b)
+  a_n, b_n = _norm(a), _norm(b)
+  if b_alias and b_alias != b_n:
+    # best-of: full title vs alias-only, both through the same F1 below.
+    full = _score_f1(a_n, b_n, raw_a, raw_b)
+    alias = _score_f1(a_n, b_alias, raw_a, b_alias)
+    best = max(full, alias)
+  else:
+    best = _score_f1(a_n, b_n, raw_a, raw_b)
+  # Skor dari slug URL: "solo-leveling" == query persis (1.00) walau judul
+  # halamannya romaji. Slug itu identitas kanonis situs, bukan dekorasi —
+  # tapi cuma dipakai sebagai tie-breaker/penyelamat, bukan penentu utama,
+  # karena banyak slug berakhiran -subtitle-indo/-movie yang _norm buang
+  # persis sama seperti judul.
+  if b_url:
+    slug = b_url.rstrip('/').split('/')[-1].replace('-', ' ')
+    slug_n = _norm(slug)
+    if slug_n and slug_n != b_n:
+      s_slug = _score_f1(a_n, slug_n, raw_a, slug)
+      best = max(best, s_slug)
+  return _penalize_spin_off(a_n, b, b_url, best)
+
+
+def _penalize_spin_off(a_n, b, b_url, score):
+  # Tie-breaker buat kandidat spin-off yang skor F1-nya seri sama base
+  # series: "One Piece: Heroines" / "One Piece Movie 1" / "... Recap" sama-
+  # sama 0.80-1.00 lawan query telanjang karena _norm buang movie/recap
+  # cuma sebagian. Hukum: kalau query TIDAK menyebut kata spin-off tapi
+  # kandidat (judul/slug) menyebutnya, skor dikali 0.6 — cukup buat jatuh
+  # di bawah base series (yang bersih 1.00/0.80) tapi tetap di atas ambang
+  # supaya tetap muncul di daftar kandidat manual.
+  # ponytail: daftar kata pendek by design — spin-off yang beneran dicari
+  # user lewat query eksplisit ("One Piece Movie Red") tidak kena karena
+  # a_n ikut mengandung kata itu.
+  spin = ('recap', 'movie', 'live action', 'special', 'ova', 'ona',
+          'heroines', 'fan letter', 'remastered', 'batch')
+  ship = ' '.join([b or '', (b_url or '').replace('-', ' ')]).lower()
+  a_low = a_n.lower()
+  if not any(w in ship for w in spin):
+    return score
+  if any(w in a_low for w in spin):
+    return score
+  # Query telanjang ("One Piece") × kandidat spin-off → turunkan.
+  return score * 0.6
+
+
+def _score_f1(a, b, raw_a, raw_b):
   if not a or not b:
     return 0.0
   # Season mismatch → 0. "X Season 2" vs "X Season 3" beda konten walau
@@ -93,7 +154,8 @@ def _score(a, b):
   # "Bleach: Sennen Kessen-hen ..." (0.47 >= threshold) → judul salah
   # ke-resolve otomatis. F1 menekan itu (<0.45) → resolve kosong → GUI
   # nawarin kandidat manual. ponytail: alias English→romaji
-  # (Thousand-Year Blood War → Sennen Kessen-hen) belum ditangani.
+  # (Thousand-Year Blood War → Sennen Kessen-hen) belum ditangani —
+  # kecuali yang eksplisit di judul kandidatnya ([ Solo Leveling ]).
   recall = len(inter) / len(sa)
   precision = len(inter) / len(sb)
   return 2 * recall * precision / (recall + precision)
@@ -107,8 +169,8 @@ def _ladder(plugin, title, min_score):
     hits = plugin.search_anime(q) or []
     if not hits:
       continue
-    best = max(hits, key=lambda h: _score(title, h.get('title', '')))
-    if _score(title, best.get('title', '')) >= min_score:
+    best = max(hits, key=lambda h: _score(title, h.get('title', ''), h.get('url', '')))
+    if _score(title, best.get('title', ''), best.get('url', '')) >= min_score:
       return hits, best
     fallback = fallback or hits
   return fallback, None
@@ -166,7 +228,7 @@ def candidates(plugin_list, title, min_score=0.15, limit=6, rel=0.55):
       # "Kaijuu no Kodomo" cuma karena token 'kaijuu'/'no' kebetulan sama.
       if qnums and not (qnums & set(re.findall(r'\d+', hit_title))):
         continue
-      s = _score(title, hit_title)
+      s = _score(title, hit_title, url)
       if s < min_score:
         continue
       seen.add(url)
