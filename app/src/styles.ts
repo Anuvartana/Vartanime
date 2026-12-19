@@ -1,10 +1,13 @@
 // StyleSheet — port ui/src/style.css ke layout mobile (setara @media max-width:900px,
 // target utama RN: HP). Desktop-wide layout tdk relevan utk native.
+// Dibangun per-tema (createStyles) — App.tsx pilih sheet sesuai tema aktif via useTheme.
 import { Platform, StyleSheet } from 'react-native'
 import type { TextStyle } from 'react-native'
-import { C, R, F } from './theme'
+import type { Theme } from './theme'
+import { R, F } from './theme'
 
-export const s = StyleSheet.create({
+export function createStyles(C: Theme) {
+  return StyleSheet.create({
   // ── Root ──────────────────────────────────────────────
   app: { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
@@ -88,12 +91,12 @@ export const s = StyleSheet.create({
   heroActions: { flexDirection: 'row', gap: 12, flexWrap: 'wrap' },
   heroCover: {
     width: 140, aspectRatio: 2 / 3, borderRadius: 14,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1, borderColor: C.heroCoverBorder,
     boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(56,189,248,0.22)',
     elevation: 12,
   },
   heroSegs: { position: 'absolute', bottom: 20, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
-  heroSeg: { width: 44, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)', overflow: 'hidden' },
+  heroSeg: { width: 44, height: 4, borderRadius: 2, backgroundColor: C.heroSegIdle, overflow: 'hidden' },
   heroSegFill: { width: '100%', height: '100%', backgroundColor: 'transparent' },
 
   // ── Hero arrows (desktop only, .hero-arrow) ───────────
@@ -101,7 +104,7 @@ export const s = StyleSheet.create({
     position: 'absolute', top: '50%', marginTop: -22, zIndex: 5,
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(6,38,53,0.5)', borderWidth: 1, borderColor: C.border,
+    backgroundColor: C.heroArrowBg, borderWidth: 1, borderColor: C.border,
   },
   heroArrowText: { fontFamily: F.body, fontSize: 22, color: C.fg },
   heroArrowLeft: { left: 16 },
@@ -185,7 +188,7 @@ export const s = StyleSheet.create({
   popPlay: {
     position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(6,38,53,0.4)', borderRadius: R.sm,
+    backgroundColor: C.popPlayBg, borderRadius: R.sm,
     // web: opacity 0 sampai hover — mobile tak ada hover, jadi sengaja disembunyikan
     opacity: 0,
   },
@@ -239,7 +242,7 @@ export const s = StyleSheet.create({
   epGo: { marginLeft: 4 },
 
   // ── Modal ─────────────────────────────────────────────
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(6,38,53,0.7)', justifyContent: 'center', padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: C.scrim, justifyContent: 'center', padding: 20 },
   modalCard: {
     maxHeight: '80%', padding: 20,
     width: '100%', maxWidth: 520, alignSelf: 'center',
@@ -265,7 +268,7 @@ export const s = StyleSheet.create({
     borderWidth: 1, borderColor: C.border, borderRadius: 10,
   },
   rselectText: { flex: 1, fontFamily: F.bodySemibold, fontSize: 13, color: C.fg },
-  rselectBackdrop: { flex: 1, backgroundColor: 'rgba(6,38,53,0.5)', justifyContent: 'center', padding: 24 },
+  rselectBackdrop: { flex: 1, backgroundColor: C.scrimSoft, justifyContent: 'center', padding: 24 },
   rselectSheet: { backgroundColor: C.bg2, borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 6, overflow: 'hidden', width: '100%', maxWidth: 420, alignSelf: 'center' },
   rselectItem: { paddingVertical: 12, paddingHorizontal: 12, borderRadius: 8 },
   rselectItemOn: { backgroundColor: 'rgba(2,132,199,0.16)' },
@@ -334,7 +337,7 @@ export const s = StyleSheet.create({
   btnTextSmall: { fontFamily: F.bodySemibold, fontSize: 13 },
   btnPrimary: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(2,132,199,0.45)', elevation: 6 },
   btnPrimaryText: { fontFamily: F.bodySemibold, fontSize: 14, color: C.white },
-  btnGhost: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: C.border },
+  btnGhost: { backgroundColor: C.ghostBg, borderWidth: 1, borderColor: C.border },
   btnGhostText: { fontFamily: F.bodySemibold, fontSize: 14, color: C.fg },
   btnPlay: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(34,211,238,0.4)', elevation: 6 },
   btnPlayText: { fontFamily: F.bodySemibold, fontSize: 13, color: C.white },
@@ -348,4 +351,5 @@ export const s = StyleSheet.create({
   footerTitle: { fontFamily: F.headBold, fontSize: 14, letterSpacing: 0.5, textTransform: 'uppercase', color: C.fgDim, marginBottom: 12 },
   footerCopy: { fontFamily: F.body, fontSize: 13, color: C.muted, textAlign: 'center', marginTop: 32 },
   footerCopyText: { fontFamily: F.body, fontSize: 13, color: C.muted },
-})
+  })
+}

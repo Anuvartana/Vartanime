@@ -35,6 +35,87 @@ export interface DownloadOpt {
   url: string
 }
 
+// Satu sumber provider buat halaman detail: episode list-nya sendiri, biar
+// pas episode dipilih semua plugin bisa di-scrape downloads-nya (bukan cuma
+// provider pemenang) → peluang nemu resolusi HD naik.
+export interface SourceEps {
+  prov: string
+  url: string
+  eps: Ep[]
+}
+
+// Urutan pool fallback backend (server._pool) — tie-breaker pas kualitas sama.
+const POOL = ['otakudesu', 'animasu', 'oploverz', 'nimegami']
+const poolIdx = (p: string) => { const i = POOL.indexOf(p); return i < 0 ? 99 : i }
+
+// "Episode 12" / "Episode 12.5" → 12 / 12.5; judul tanpa prefix → angka pertama.
+export function epNumOf(title: string): number | null {
+  const m = title.match(/episode\s+(\d+(?:\.\d+)?)/i) || title.match(/(\d+(?:\.\d+)?)/)
+  return m ? parseFloat(m[1]) : null
+}
+
+// Cocokkan episode antar-provider pakai nomor dari judul. Fallback urutan
+// cuma dipakai kalau nomornya nggak kebaca di salah satu sisi — provider
+// yang nggak punya episode itu dilewati (undefined), bukan dipaksa index.
+export function matchEp(srcEps: Ep[], anchorTitle: string, idx: number): Ep | undefined {
+  const t = epNumOf(anchorTitle)
+  if (t != null) {
+    const hit = srcEps.find(e => epNumOf(e.title) === t)
+    if (hit) return hit
+    const byIdx = srcEps[idx]
+    return byIdx && epNumOf(byIdx.title) == null ? byIdx : undefined
+  }
+  return srcEps[idx]
+}
+
+const qOf = (label: string) => {
+  const m = label.match(/^\[(\d+)p\]/i)
+  return m ? parseInt(m[1], 10) : 0
+}
+
+// Gabung opsi dari semua provider: dedupe URL, urut kualitas tertinggi dulu
+// (tie-breaker urutan pool), label kembar dikasih suffix provider biar bisa
+// dibedain di dropdown.
+function mergeOpts(raw: (DownloadOpt & { prov: string })[]): DownloadOpt[] {
+  const seenUrl = new Set<string>()
+  const uniq = raw.filter(o => {
+    if (seenUrl.has(o.url)) return false
+    seenUrl.add(o.url)
+    return true
+  })
+  uniq.sort((a, b) =>
+    qOf(b.label) - qOf(a.label) ||
+    poolIdx(a.prov) - poolIdx(b.prov) ||
+    a.label.localeCompare(b.label))
+  const seenLabel = new Map<string, number>()
+  return uniq.map(o => {
+    const n = (seenLabel.get(o.label) ?? 0) + 1
+    seenLabel.set(o.label, n)
+    return n > 1 ? { label: `${o.label} (${o.prov})`, url: o.url } : { label: o.label, url: o.url }
+  })
+}
+
+// Scrape downloads episode ini dari SEMUA plugin sumber secara paralel.
+// onPartial dipanggil tiap satu provider selesai (progressive: yang cepat
+// langsung tampil, yang lambat nyusul) dengan daftar yang sudah digabung.
+export async function mergedDownloads(
+  sources: SourceEps[], epIdx: number, anchorEp: Ep,
+  onPartial?: (opts: DownloadOpt[]) => void,
+): Promise<DownloadOpt[]> {
+  const raw: (DownloadOpt & { prov: string })[] = []
+  const jobs = sources.map(async s => {
+    const ep = matchEp(s.eps, anchorEp.title, epIdx)
+    if (!ep) return
+    try {
+      const r = await api.downloads(ep.url, s.prov)
+      r.options?.forEach(o => raw.push({ ...o, prov: s.prov }))
+    } catch { /* provider mati buat episode ini → dilewati */ }
+    onPartial?.(mergeOpts(raw))
+  })
+  await Promise.allSettled(jobs)
+  return mergeOpts(raw)
+}
+
 export interface Job {
   id: string
   title: string

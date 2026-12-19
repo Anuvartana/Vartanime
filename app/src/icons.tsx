@@ -18,6 +18,17 @@ const S = (c: string) => ({
 })
 
 export const Ic: Record<string, Icon> = {
+  sun: ({ color, size = 18 }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...S(color)} strokeLinejoin="round">
+      <Circle cx={12} cy={12} r={4} />
+      <Path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </Svg>
+  ),
+  moon: ({ color, size = 18 }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...S(color)} strokeLinejoin="round">
+      <Path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </Svg>
+  ),
   search: ({ color, size = 18 }) => (
     <Svg width={size} height={size} viewBox="0 0 24 24" {...S(color)}>
       <Circle cx={11} cy={11} r={7} />

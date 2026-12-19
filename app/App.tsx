@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
   Animated, BackHandler, Modal, Platform, Pressable, ScrollView,
-  StatusBar as RNStatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  StatusBar as RNStatusBar, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native'
 import type { ImageStyle, NativeScrollEvent, NativeSyntheticEvent, StyleProp, TextStyle, ViewStyle } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -16,11 +16,12 @@ import Svg, { Defs, LinearGradient as SvgGrad, Stop, Text as SvgText } from 'rea
 import { useFonts, Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold } from '@expo-google-fonts/outfit'
 import { Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold } from '@expo-google-fonts/rubik'
 
-import { api, resolveBase } from './src/api'
-import type { AnimeInfo, DownloadOpt, Ep, Item, Job } from './src/api'
+import { api, mergedDownloads, resolveBase } from './src/api'
+import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
-import { C, F } from './src/theme'
-import { s } from './src/styles'
+import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
+import type { Theme, ThemeName } from './src/theme'
+import { createStyles } from './src/styles'
 
 const HERO_MS = 6000
 const BRK = 900 // breakpoint web @media (max-width: 900px)
@@ -47,6 +48,18 @@ function firstSettled<T>(ps: Promise<T | null>[]): Promise<T | null> {
 const Brk = createContext({ desktop: false, width: 0 })
 const useBrk = () => useContext(Brk)
 
+// Tema aktif: palet + stylesheet per-tema + toggle. Default dark (palet lama).
+interface ThemeCtxVal { name: ThemeName; C: Theme; s: ReturnType<typeof createStyles>; toggle: () => void }
+const ThemeCtx = createContext<ThemeCtxVal>({ name: 'dark', C: themes.dark, s: createStyles(themes.dark), toggle: () => {} })
+const useTheme = () => useContext(ThemeCtx)
+
+// Pilihan tersimpan menang; belum ada -> ikuti skema warna OS/browser. useColorScheme bisa null.
+function initialTheme(os: string | null | undefined): ThemeName {
+  const saved = storage.get(THEME_KEY)
+  if (saved === 'dark' || saved === 'light') return saved
+  return os === 'light' ? 'light' : 'dark'
+}
+
 type ViewName = 'home' | 'anime' | 'player' | 'list' | 'history'
 
 interface AnimeState {
@@ -55,6 +68,9 @@ interface AnimeState {
   url: string
   info: AnimeInfo
   episodes: Ep[]
+  // Semua provider hasil resolve + daftar episodenya sendiri. "anchor" =
+  // provider pemenang (yang episodenya ditampilin) selalu di depan.
+  sources?: SourceEps[]
 }
 
 // Konteks episode aktif buat history tracking (dikirim player -> backend).
@@ -69,16 +85,33 @@ interface ProgressCtx {
   ep_index: number
 }
 
+const styleCache: Record<ThemeName, ReturnType<typeof createStyles>> = { dark: createStyles(themes.dark), light: createStyles(themes.light) }
+
 export default function App() {
   const { width } = useWindowDimensions()
+  const os = useColorScheme()
+  const [themeName, setThemeName] = useState<ThemeName>(() => initialTheme(os))
+  // ponytail: native AsyncStorage async — baca ulang pas mount (web: sinkron, no-op efektif).
+  // Toggle manual sebelum resolve ini selesai bisa ketimpa bacaan storage; window-nya sesaat.
+  useEffect(() => { readThemeAsync().then(v => { if (v) setThemeName(v) }) }, [])
+  const toggle = useCallback(() => setThemeName(prev => {
+    const next: ThemeName = prev === 'dark' ? 'light' : 'dark'
+    storage.set(THEME_KEY, next) // web: localStorage; native: AsyncStorage (fire-and-forget)
+    return next
+  }), [])
+  const C = themes[themeName]
+  const value = useMemo<ThemeCtxVal>(() => ({ name: themeName, C, s: styleCache[themeName], toggle }), [themeName, C, toggle])
   return (
-    <Brk.Provider value={{ desktop: width >= BRK, width }}>
-      <AppInner />
-    </Brk.Provider>
+    <ThemeCtx.Provider value={value}>
+      <Brk.Provider value={{ desktop: width >= BRK, width }}>
+        <AppInner />
+      </Brk.Provider>
+    </ThemeCtx.Provider>
   )
 }
 
 function AppInner() {
+  const { C, s, name: themeName, toggle: toggleTheme } = useTheme()
   const [fontsLoaded] = useFonts({
     Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold,
     Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold,
@@ -184,7 +217,7 @@ function AppInner() {
   // Cek satu provider tanpa efek samping (pemenang baru di-set setelah race):
   // info + episodes paralel, lalu probe satu episode biar halaman hidup yang
   // sumbernya mati nggak dianggap menang.
-  const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item'> | null> => {
+  const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> | null> => {
     try {
       const [info, eps] = await Promise.all([api.info(url, prov), api.episodes(url, prov)])
       const list = eps.episodes || []
@@ -202,6 +235,32 @@ function AppInner() {
     scrollTop()
   }
 
+  // Background enrich: jalur yang cuma kenal 1 provider (Rilis Terbaru /
+  // Lanjutkan Nonton / kandidat manual) → resolve judulnya juga dan scrape
+  // info+episodes semua plugin yang resolve-nya match, tanpa ngeblok UI.
+  // Hasilnya nempel ke state anime yang lagi kebuka (cek url cocok dulu —
+  // user bisa aja udah pindah anime pas enrich selesai).
+  const enrichSources = (st: Omit<AnimeState, 'item'>, title: string) => {
+    if (!title || st.sources?.length) return
+    const anchor: SourceEps = { prov: st.provider, url: st.url, eps: st.episodes }
+    api.resolve('', title).then(async r => {
+      const targets = Object.entries(r.sources)
+        .filter(([p, u]) => !(p === st.provider && u === st.url))
+        .map(([prov, url]) => ({ prov, url }))
+      if (!targets.length) return
+      const extra = await Promise.all(targets.map(async t => {
+        try {
+          const eps = await api.episodes(t.url, t.prov)
+          return eps.episodes?.length ? { prov: t.prov, url: t.url, eps: eps.episodes } : null
+        } catch { return null }
+      }))
+      const all = extra.filter((x): x is SourceEps => x !== null)
+      if (!all.length) return
+      setAnime(prev => prev && prev.url === st.url && prev.provider === st.provider
+        ? { ...prev, sources: [anchor, ...all] } : prev)
+    }).catch(() => {})
+  }
+
   const pickAnime = async (item: Item) => {
     setBusy('Mencari sumber...')
     try {
@@ -211,7 +270,11 @@ function AppInner() {
           : item.url.includes('oploverz') ? 'oploverz'
           : item.url.includes('nimegami') ? 'nimegami' : 'animasu'  // anoboy nonaktif
         const w = await probeOpen(prov, item.url)
-        if (w) return openAnime(item, w)
+        if (w) {
+          openAnime(item, w)
+          enrichSources(w, item.title)  // plugin lain nyusul di background
+          return
+        }
       }
       const { sources, candidates } = await api.resolve(item.id ?? '', item.title)
       const targets = Object.entries(sources).map(([prov, url]) => ({ prov, url }))
@@ -220,6 +283,9 @@ function AppInner() {
       // Semua provider dicek BARENGAN. Otakudesu = primary: selama dia belum
       // jawab, provider lain yang sudah selesai nggak dipakai — tunggu primary
       // sampai PRIMARY_GRACE_MS. Lewat itu baru ambil hasil tercepat lainnya.
+      // Hasil probe yang kalah TIDAK dibuang: episodenya disimpan sebagai
+      // sources, biar pas episode dipilih semua plugin ikut di-scrape
+      // downloads-nya (bukan cuma yang menang).
       const runs = targets.map(t => ({ t, p: probeOpen(t.prov, t.url) }))
       const primary = runs.find(r => r.t.prov === PRIMARY_PROVIDER) ?? runs[0]
       const rest = runs.filter(r => r !== primary)
@@ -233,7 +299,24 @@ function AppInner() {
           ? await firstSettled(rest.map(r => r.p))
           : (primaryRes === GRACE ? await primary.p : null)
       }
-      if (win) return openAnime(item, win)
+      if (win) {
+        // Probe yang kalah nggak dibuang: episodes-nya disimpan sebagai
+        // sources (pemenang di depan) buat scrape downloads lintas-plugin.
+        // Promise yang sama — hasil fulfilled dibaca ulang, bukan fetch baru.
+        const settled = await Promise.allSettled(runs.map(r => r.p))
+        const filled: SourceEps[] = []
+        for (const r of settled) {
+          if (r.status === 'fulfilled' && r.value) {
+            filled.push({ prov: r.value.provider, url: r.value.url, eps: r.value.episodes })
+          }
+        }
+        const ordered = [
+          { prov: win.provider, url: win.url, eps: win.episodes },
+          ...filled.filter(s => !(s.prov === win!.provider && s.url === win!.url)),
+        ]
+        openAnime(item, { ...win, sources: ordered.length > 1 ? ordered : undefined })
+        return
+      }
       // Sumber hasil resolve semuanya tanpa server aktif: minta daftar kandidat
       // (yang udah diskor) biar user masih bisa pilih, bukan modal kosong.
       const alt = await api.resolve(item.id ?? '', item.title, true)
@@ -242,7 +325,20 @@ function AppInner() {
     finally { setBusy('') }
   }
 
-  const pickCandidate = (prov: string, url: string) => openDetail(null, prov, url).catch(() => {})
+  const pickCandidate = (prov: string, url: string) => {
+    openDetail(null, prov, url).then(() => {}).catch(() => {})
+    // openDetail setAnime tanpa sources — enrich jalan dari state yang udah
+    // ke-commit (title dari info). fire-and-forget, cek url di dalam.
+    setTimeout(() => {
+      setAnime(prev => {
+        if (prev && !prev.sources?.length) {
+          const st = { provider: prev.provider, url: prev.url, info: prev.info, episodes: prev.episodes }
+          enrichSources(st, prev.info.title || prev.item?.title || '')
+        }
+        return prev
+      })
+    }, 0)
+  }
 
   // Klik kartu "Lanjutkan Nonton": buka detail anime dari provider-nya,
   // lalu langsung putar episode terakhir yang ditonton (resume seek
@@ -259,6 +355,7 @@ function AppInner() {
       const w = await probeOpen(it.provider, it.series_url)
       if (!w) { setError('Sumber tidak tersedia. Coba lagi nanti.'); return }
       openAnime(item, w)
+      enrichSources(w, it.title)  // plugin lain nyusul di background
       if (it.ep_index >= 0 && it.ep_index < w.episodes.length) {
         // playEp baca state `anime` — set dulu, jalanin di tick berikutnya
         // biar state ke-commit sebelum playEp jalan.
@@ -297,7 +394,9 @@ function AppInner() {
     } catch (err) { setStreamError(eMsg(err)) }
   }
 
-  // Auto-play episode by index (prev/next nav) — try options until one streams
+  // Auto-play episode by index (prev/next nav) — try options until one streams.
+  // Opsi dari SEMUA plugin sumber, kualitas tertinggi dulu (HD lintas plugin
+  // menang), baru fallback ke daftar provider aktif.
   const playEp = async (idx: number) => {
     if (!anime || idx < 0 || idx >= anime.episodes.length) return
     const ep = anime.episodes[idx]
@@ -305,8 +404,11 @@ function AppInner() {
     setProgressCtx(mkProgressCtx(idx))
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
-      const res = await api.downloads(ep.url, anime.provider)
-      const opts = res.options || []
+      const srcs: SourceEps[] = anime.sources?.length
+        ? anime.sources
+        : [{ prov: anime.provider, url: anime.url, eps: anime.episodes }]
+      const merged = await mergedDownloads(srcs, idx, ep)
+      const opts = merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options
       if (!opts.length) { setStreamError('Tidak ada server tersedia'); return }
       for (const opt of opts) {
         try {
@@ -337,10 +439,10 @@ function AppInner() {
 
   return (
     <View style={s.app}>
-      {Platform.OS !== 'web' && <StatusBar style="light" />}
+      {Platform.OS !== 'web' && <StatusBar style={C.statusBar} />}
       <AmbientGlow />
 
-      <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} />
+      <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} themeName={themeName} onToggleTheme={toggleTheme} />
 
       {view === 'list' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12 }}>
@@ -433,21 +535,31 @@ interface TopbarProps {
   setQuery: (v: string) => void
   onSubmit: () => void
   onHome: () => void
+  themeName: ThemeName
+  onToggleTheme: () => void
 }
 
 // ponystail: padding atas status bar — StatusBar.currentHeight cuma reliable di Android
 const ANDROID_SB_TOP = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 24) : 0
 
-function Topbar({ query, setQuery, onSubmit, onHome }: TopbarProps) {
+function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme }: TopbarProps) {
+  const { C, s } = useTheme()
   const { desktop, width } = useBrk()
+  const themeBtn = (
+    <Pressable style={s.iconBtn} onPress={onToggleTheme} hitSlop={8}
+               accessibilityLabel={themeName === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}>
+      {themeName === 'dark' ? <Ic.sun color={C.fgDim} size={18} /> : <Ic.moon color={C.fgDim} size={18} />}
+    </Pressable>
+  )
   if (desktop) {
-    // Layout desktop: satu baris 64px — logo | search (flex, max 360, kanan)
+    // Layout desktop: satu baris 64px — logo | search (flex, max 360, kanan) | toggle tema
     return (
       <View style={[s.topbar, { paddingTop: ANDROID_SB_TOP, paddingVertical: 0 }]}>
         <View style={s.topbarInner}>
           <LogoButton onPress={onHome} />
           <SearchBox query={query} setQuery={setQuery} onSubmit={onSubmit}
                      style={{ flex: 1, maxWidth: 360, marginLeft: 'auto' }} />
+          {themeBtn}
         </View>
       </View>
     )
@@ -457,11 +569,14 @@ function Topbar({ query, setQuery, onSubmit, onHome }: TopbarProps) {
     <View style={[s.topbar, { paddingTop: ANDROID_SB_TOP + 10 }]}>
       <View style={s.topbarRow}>
         <LogoButton onPress={onHome} />
-        {width <= 480 && (
-          <Pressable style={s.iconBtn} onPress={onHome} hitSlop={8} accessibilityLabel="Beranda">
-            <Ic.home color={C.fgDim} size={18} />
-          </Pressable>
-        )}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {themeBtn}
+          {width <= 480 && (
+            <Pressable style={s.iconBtn} onPress={onHome} hitSlop={8} accessibilityLabel="Beranda">
+              <Ic.home color={C.fgDim} size={18} />
+            </Pressable>
+          )}
+        </View>
       </View>
       <SearchBox query={query} setQuery={setQuery} onSubmit={onSubmit} />
     </View>
@@ -469,6 +584,7 @@ function Topbar({ query, setQuery, onSubmit, onHome }: TopbarProps) {
 }
 
 function LogoButton({ onPress }: { onPress: () => void }) {
+  const { C, s } = useTheme()
   return (
     <Pressable style={s.logo} onPress={onPress} hitSlop={8}>
       <LinearGradient colors={[C.primary, C.accent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.logoMark}>
@@ -490,6 +606,7 @@ interface SearchBoxProps {
 }
 
 function SearchBox({ query, setQuery, onSubmit, style }: SearchBoxProps) {
+  const { C, s } = useTheme()
   return (
     <View style={[s.searchBox, style]}>
       <TextInput value={query} onChangeText={setQuery} placeholder="Cari anime…"
@@ -533,6 +650,7 @@ interface HomeViewProps {
 }
 
 function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, onPick, scrollRef, onOpenList }: HomeViewProps) {
+  const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   // grid web: base auto-fill minmax(160px,1fr) gap 18; ≤480px: minmax(120px,1fr) gap 12
   // container dibatasi wrap max-width 1200 (web .wrap)
@@ -653,6 +771,7 @@ interface StatCardProps {
 }
 
 function StatCard({ value, label, style }: StatCardProps) {
+  const { C, s } = useTheme()
   return (
     <View style={[s.statCard, style]}>
       <LinearGradient colors={[C.card, C.bg2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
@@ -671,6 +790,7 @@ interface RailProps {
 }
 
 function Rail({ title, icon, toolbar, children, wide }: RailProps) {
+  const { s } = useTheme()
   const { desktop } = useBrk()
   const scroll = useRef<ScrollView>(null)
   const xRef = useRef(0)
@@ -722,6 +842,7 @@ interface HeroProps {
 }
 
 function Hero({ items, onPick }: HeroProps) {
+  const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   const [idx, setIdx] = useState(0)
   const slides = items.slice(0, 6)
@@ -761,9 +882,9 @@ function Hero({ items, onPick }: HeroProps) {
         <Animated.View style={{ flex: 1, transform: [{ scale }] }}>
           <HeroImg it={it} style={s.heroBg} />
         </Animated.View>
-        <LinearGradient colors={['rgba(6,38,53,0.92)', 'rgba(6,38,53,0.6)', 'rgba(6,38,53,0.25)']}
+        <LinearGradient colors={[C.heroVeil, C.heroVeilMid, C.heroVeilFar]}
                         locations={[0, 0.45, 1]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={s.heroVeilH} />
-        <LinearGradient colors={['rgba(6,38,53,0)', C.bg]} locations={[0.35, 1]}
+        <LinearGradient colors={['transparent', C.bg]} locations={[0.35, 1]}
                         start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={s.heroVeilV} />
       </View>
 
@@ -787,7 +908,7 @@ function Hero({ items, onPick }: HeroProps) {
           </View>
         </View>
         <Image source={{ uri: it.image_full || it.image }} contentFit="cover"
-               transition={300} style={[s.heroCover, { width: coverW }, desktop && { borderColor: 'rgba(56,189,248,0.22)' }]} />
+               transition={300} style={[s.heroCover, { width: coverW }, desktop && { borderColor: C.borderGlow }]} />
       </View>
 
       {n > 1 && (
@@ -806,7 +927,7 @@ function Hero({ items, onPick }: HeroProps) {
           )}
           <View style={s.heroSegs} accessibilityRole="tablist" accessibilityLabel="Navigasi slide">
             {slides.map((slide, i) => (
-              <Pressable key={i} style={[s.heroSeg, i === idx && { backgroundColor: 'rgba(255,255,255,0.4)' }]}
+              <Pressable key={i} style={[s.heroSeg, i === idx && { backgroundColor: C.heroSegOn }]}
                          onPress={() => setIdx(i)} accessibilityLabel={`Slide ${i + 1}: ${slide.title}`}>
                 {i === idx && (
                   <Animated.View key={`f${idx}`} style={[s.heroSegFill, { transform: [{ scaleX: fill }], transformOrigin: 'left' }]}>
@@ -828,6 +949,7 @@ interface HeroImgProps {
 }
 
 function HeroImg({ it, style }: HeroImgProps) {
+  const { s } = useTheme()
   const [src, setSrc] = useState(it.image_full || it.image || '')
   useEffect(() => { setSrc(it.image_full || it.image || '') }, [it])
   if (!src) return null
@@ -843,6 +965,7 @@ interface SectionTitleProps {
 }
 
 function SectionTitle({ children, icon }: SectionTitleProps) {
+  const { C, s } = useTheme()
   return (
     <View style={s.sectionTitleRow}>
       {icon && <View style={s.sectionIcon}>{icon}</View>}
@@ -859,6 +982,7 @@ interface GenreChipsProps {
 }
 
 function GenreChips({ genres, active, onPick }: GenreChipsProps) {
+  const { C, s } = useTheme()
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 0, flexGrow: 0, flexShrink: 0 }}>
       <View style={s.chips}>
@@ -894,6 +1018,7 @@ interface AlphaGridProps {
 }
 
 function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
+  const { C, s } = useTheme()
   const { width } = useBrk()
   const [sort, setSort] = useState('popular')
   const [items, setItems] = useState<Item[]>([])
@@ -1071,6 +1196,7 @@ interface CardProps {
 }
 
 function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps) {
+  const { C, s } = useTheme()
   const [hovered, setHovered] = useState(false)
   return (
     <Pressable style={({ pressed }) => [s.card, style, Platform.OS === 'web' && { transition: 'transform 0.2s ease' }, (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
@@ -1106,6 +1232,7 @@ interface SkeletonRailProps {
 }
 
 function SkeletonRail({ n, wide }: SkeletonRailProps) {
+  const { s } = useTheme()
   return (
     <View style={[s.rail, { flexDirection: 'row' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {Array.from({ length: n }, (_, i) => (
@@ -1126,6 +1253,7 @@ interface RankCardProps {
 }
 
 function RankCard({ item, i, onPick }: RankCardProps) {
+  const { C, s } = useTheme()
   const [hovered, setHovered] = useState(false)
   return (
     <Pressable style={({ pressed }) => [s.rankCard, Platform.OS === 'web' && { transition: 'transform 0.2s ease' }, (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
@@ -1160,6 +1288,7 @@ interface PosterProps {
 }
 
 function Poster({ item, style, children }: PosterProps) {
+  const { s } = useTheme()
   const img = item.image || ''
   if (img) {
     return (
@@ -1192,6 +1321,7 @@ interface BtnProps {
 }
 
 function Btn({ primary, play, ghost, small, disabled, onPress, icon, children, style }: BtnProps) {
+  const { C, s } = useTheme()
   const grad = primary
     ? <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
     : play
@@ -1226,6 +1356,7 @@ interface ResSelectProps {
 }
 
 function ResSelect({ options, value, onChange }: ResSelectProps) {
+  const { C, s } = useTheme()
   const [open, setOpen] = useState(false)
   const cur = options.find(o => o.url === value) || options[0]
 
@@ -1275,9 +1406,11 @@ interface ResOption {
 }
 
 function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
+  const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   const [opts, setOpts] = useState<{ ep: Ep; options: DownloadOpt[] } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [stale, setStale] = useState(false) // masih ada plugin yang scrape di background
   const [err, setErr] = useState<string | null>(null)
   const [sel, setSel] = useState<Record<string, string>>({})
   const [pickedEpIdx, setPickedEpIdx] = useState<number>(0)
@@ -1299,13 +1432,30 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
   const pick = async (ep: Ep, idx: number) => {
     setPickedEpIdx(idx)
     setBusy(true); setErr(null); setOpts(null)
-    try { setOpts({ ep, options: (await api.downloads(ep.url, provider)).options }) }
+    setStale(true)
+    try {
+      // Scrape downloads dari SEMUA plugin sumber (bukan cuma provider aktif)
+      // secara paralel + progresif: hasil yang cepat langsung bisa dipilih,
+      // yang lambat nyusul masuk dan menggeser urutan ke kualitas tertinggi.
+      const srcs: SourceEps[] = anime.sources?.length
+        ? anime.sources
+        : [{ prov: provider, url: anime.url, eps: episodes }]
+      let closed = false
+      const final = await mergedDownloads(srcs, idx, ep, partial => {
+        if (closed) return
+        setBusy(false) // hasil pertama boleh langsung dipilih
+        setOpts({ ep, options: partial })
+      })
+      closed = true
+      setOpts({ ep, options: final })
+      if (!final.length) setErr('Tidak ada server kompatibel di plugin manapun.')
+    }
     catch (e) { setErr(eMsg(e)) }
-    finally { setBusy(false) }
+    finally { setBusy(false); setStale(false) }
   }
 
   const pickList = useMemo(() => (opts ? opts.options : []), [opts])
-  const QUALITY_ORDER: Record<string, number> = { '720p': 0, '480p': 1, '360p': 2 }
+  const QUALITY_ORDER: Record<string, number> = { '1080p': 0, '720p': 1, '480p': 2, '360p': 3 }
 
   const groups = useMemo(() => {
     const map = new Map<string, ResOption[]>()
@@ -1403,7 +1553,13 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
                 </Pressable>
               </View>
               <ScrollView showsVerticalScrollIndicator={false}>
-                {!opts.options.length && <Text style={[s.hint, { textAlign: 'center', paddingVertical: 12 }]}>Tidak ada server kompatibel.</Text>}
+                {stale && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 6 }}>
+                    <Spinner />
+                    <Text style={s.dim}>Plugin lain masih scrape…</Text>
+                  </View>
+                )}
+                {!opts.options.length && !stale && <Text style={[s.hint, { textAlign: 'center', paddingVertical: 12 }]}>Tidak ada server kompatibel.</Text>}
                 {groups.map(g => {
                   const cur = sel[g.res] || g.options[0].url
                   const picked = g.options.find(o => o.url === cur) ?? g.options[0]
@@ -1440,6 +1596,7 @@ interface PlayerViewProps {
 }
 
 function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx }: PlayerViewProps) {
+  const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
   const hasNext = currentEpIdx !== null && currentEpIdx < episodes.length - 1
   const ep = currentEpIdx !== null ? episodes[currentEpIdx] : null
@@ -1501,6 +1658,7 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
 function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: ProgressCtx | null }) {
+  const { s } = useTheme()
   const player = useVideoPlayer(stream, p => { p.loop = false; p.timeUpdateEventInterval = 5; p.play() })
   const ctxRef = useRef<ProgressCtx | null>(progressCtx)
   ctxRef.current = progressCtx
@@ -1570,6 +1728,7 @@ interface JobToastsProps {
 }
 
 function JobToasts({ jobs }: JobToastsProps) {
+  const { C, s } = useTheme()
   return (
     <View style={[s.jobToasts, { pointerEvents: 'none' }]}>
       {jobs.slice(-3).map(j => (
@@ -1605,10 +1764,11 @@ interface FooterProps {
 }
 
 function Footer({ onJump, onNavigate }: FooterProps) {
+  const { C, s } = useTheme()
   const { desktop } = useBrk()
   return (
     <View style={s.footer}>
-      <LinearGradient colors={['transparent', 'rgba(0,0,0,0.4)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
+      <LinearGradient colors={['transparent', C.footerVeil]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
       {/* web: grid 2fr 1fr 1fr (desktop) / 1 kolom (mobile) */}
       <View style={[s.footerGrid, desktop ? { flexDirection: 'row', gap: 32 } : { gap: 32 }]}>
         <View style={desktop && { flex: 2 }}>
@@ -1670,6 +1830,7 @@ type HistDetail = {
 }
 
 function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
+  const { C, s } = useTheme()
   const [items, setItems] = useState<import('./src/api').HistorySeries[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -1791,10 +1952,11 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
 /* Ambient glow — LinearGradient replacement for SVG RadialGradient
    (RN SVG RadialGradient percentage attrs unreliable on Android → solid fills) */
 function AmbientGlow() {
+  const { C } = useTheme()
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, pointerEvents: 'none' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <LinearGradient colors={['rgba(2,132,199,0.12)', 'transparent']} start={{ x: 1, y: 0 }} end={{ x: 0.3, y: 0.5 }} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={['rgba(34,211,238,0.06)', 'transparent']} start={{ x: 0, y: 0.3 }} end={{ x: 0.5, y: 0.7 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={[C.glow1, 'transparent']} start={{ x: 1, y: 0 }} end={{ x: 0.3, y: 0.5 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={[C.glow2, 'transparent']} start={{ x: 0, y: 0.3 }} end={{ x: 0.5, y: 0.7 }} style={StyleSheet.absoluteFill} />
     </View>
   )
 }
@@ -1802,6 +1964,7 @@ function AmbientGlow() {
 /* ── UI atoms ───────────────────────────────────────────── */
 
 function Spinner() {
+  const { s } = useTheme()
   const a = useRef(new Animated.Value(0)).current
   useEffect(() => {
     const anim = Animated.loop(Animated.timing(a, { toValue: 1, duration: 800, useNativeDriver: Platform.OS !== 'web' }))
@@ -1819,6 +1982,7 @@ interface ShimmerProps {
 }
 
 function Shimmer({ style, children, delay = 0 }: ShimmerProps) {
+  const { s: _s } = useTheme() // ponytail: style datang dari caller; panggilan ini cuma jaga context tetap terhubung
   const o = useRef(new Animated.Value(0.55)).current
   useEffect(() => {
     const anim = Animated.loop(Animated.sequence([
@@ -1849,8 +2013,10 @@ interface GradTextProps {
   weight?: number | string
 }
 
-function GradText({ children, style, size = 22, center = false, width, colors = [C.primary2, C.accent], horizontal = true, weight = 800 }: GradTextProps) {
+function GradText({ children, style, size = 22, center = false, width, colors, horizontal = true, weight = 800 }: GradTextProps) {
+  const { C: TC } = useTheme()
   const id = useRef(`gt${++_gid}`).current
+  const cols: [string, string] = colors ?? TC.gradText
   const w = width || Math.ceil(String(children).length * size * 0.62)
   const h = Math.ceil(size * 1.2)
   return (
@@ -1859,8 +2025,8 @@ function GradText({ children, style, size = 22, center = false, width, colors = 
       <Svg width={w} height={h}>
         <Defs>
           <SvgGrad id={id} x1="0" y1="0" x2={horizontal ? '1' : '0'} y2={horizontal ? '0' : '1'}>
-            <Stop offset="0" stopColor={colors[0]} />
-            <Stop offset="1" stopColor={colors[1]} />
+            <Stop offset="0" stopColor={cols[0]} />
+            <Stop offset="1" stopColor={cols[1]} />
           </SvgGrad>
         </Defs>
         <SvgText x={center ? w / 2 : 0} y={size * 0.97} textAnchor={center ? 'middle' : 'start'}
