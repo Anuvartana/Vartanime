@@ -476,7 +476,7 @@ function LogoButton({ onPress }: { onPress: () => void }) {
       </LinearGradient>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
         <Text style={s.logoText}>VART</Text>
-        <GradText style={s.logoText} size={18}>ANIME</GradText>
+        <GradText style={s.logoText} size={18} width={60}>ANIME</GradText>
       </View>
     </Pressable>
   )
@@ -1618,7 +1618,7 @@ function Footer({ onJump, onNavigate }: FooterProps) {
             </LinearGradient>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
               <Text style={s.logoText}>VART</Text>
-              <GradText style={s.logoText} size={18}>ANIME</GradText>
+              <GradText style={s.logoText} size={18} width={60}>ANIME</GradText>
             </View>
           </View>
           <Text style={[s.dim, { marginTop: 12 }]}>Streaming anime sub Indo, gratis dan update tiap hari.</Text>
