@@ -139,6 +139,9 @@ function AppInner() {
   const [error, setError] = useState<string | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
   const scrollRef = useRef<ScrollView>(null)
+  // Enrich background yang lagi jalan buat anime yang lagi kebuka — dipinjam
+  // `pick`/`playEp` biar episode yang diklik cepat tetap ikut plugin lain.
+  const enrichPromiseRef = useRef<Promise<SourceEps[] | null> | null>(null)
 
   const scrollTop = () => scrollRef.current?.scrollTo({ y: 0, animated: false })
 
@@ -216,16 +219,17 @@ function AppInner() {
 
   // Cek satu provider tanpa efek samping (pemenang baru di-set setelah race):
   // info + episodes paralel, lalu probe satu episode biar halaman hidup yang
-  // sumbernya mati nggak dianggap menang.
-  const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> | null> => {
+  // sumbernya mati nggak dianggap menang. episodes tetap dibalikin walau
+  // probe downloads-nya kosong — dipakai buat `sources`, biar provider itu
+  // tetap ikut di-scrape pas episode dipilih (bukan cuma yang menang probe).
+  const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> & { alive: boolean } | null> => {
     try {
       const [info, eps] = await Promise.all([api.info(url, prov), api.episodes(url, prov)])
       const list = eps.episodes || []
       const ep = list[0]
       if (!ep) return null
-      const res = await api.downloads(ep.url, prov)
-      if (!res.options?.length) return null
-      return { provider: prov, url, info: info.info, episodes: list }
+      const res = await api.downloads(ep.url, prov).catch(() => ({ options: [] as DownloadOpt[] }))
+      return { provider: prov, url, info: info.info, episodes: list, alive: !!res.options?.length }
     } catch { return null }  // provider mati -> bukan pemenang
   }
 
@@ -239,26 +243,59 @@ function AppInner() {
   // Lanjutkan Nonton / kandidat manual) → resolve judulnya juga dan scrape
   // info+episodes semua plugin yang resolve-nya match, tanpa ngeblok UI.
   // Hasilnya nempel ke state anime yang lagi kebuka (cek url cocok dulu —
-  // user bisa aja udah pindah anime pas enrich selesai).
-  const enrichSources = (st: Omit<AnimeState, 'item'>, title: string) => {
-    if (!title || st.sources?.length) return
+  // user bisa aja udah pindah anime pas enrich selesai). Promise-nya disimpan
+  // di ref biar `pick`/`playEp` bisa nunggu dia sebelum scrape downloads —
+  // tanpa itu episode yang diklik cepat tetap nyangkut 1 provider.
+  const enrichSources = (st: Omit<AnimeState, 'item'>, title: string): Promise<SourceEps[] | null> => {
+    if (!title) return Promise.resolve(null)
+    if (st.sources?.length) return Promise.resolve(st.sources)
+    if (enrichPromiseRef.current) return enrichPromiseRef.current
     const anchor: SourceEps = { prov: st.provider, url: st.url, eps: st.episodes }
-    api.resolve('', title).then(async r => {
-      const targets = Object.entries(r.sources)
-        .filter(([p, u]) => !(p === st.provider && u === st.url))
-        .map(([prov, url]) => ({ prov, url }))
-      if (!targets.length) return
-      const extra = await Promise.all(targets.map(async t => {
-        try {
-          const eps = await api.episodes(t.url, t.prov)
-          return eps.episodes?.length ? { prov: t.prov, url: t.url, eps: eps.episodes } : null
-        } catch { return null }
-      }))
-      const all = extra.filter((x): x is SourceEps => x !== null)
-      if (!all.length) return
-      setAnime(prev => prev && prev.url === st.url && prev.provider === st.provider
-        ? { ...prev, sources: [anchor, ...all] } : prev)
-    }).catch(() => {})
+    const p = (async (): Promise<SourceEps[] | null> => {
+      try {
+        const r = await api.resolve('', title)
+        const targets = Object.entries(r.sources)
+          .filter(([prov, url]) => !(prov === st.provider && url === st.url))
+          .map(([prov, url]) => ({ prov, url }))
+        if (!targets.length) return null
+        const extra = await Promise.all(targets.map(async t => {
+          try {
+            const eps = await api.episodes(t.url, t.prov)
+            return eps.episodes?.length ? { prov: t.prov, url: t.url, eps: eps.episodes } : null
+          } catch { return null }
+        }))
+        const all = extra.filter((x): x is SourceEps => x !== null)
+        if (!all.length) return null
+        const full = [anchor, ...all]
+        setAnime(prev => prev && prev.url === st.url && prev.provider === st.provider
+          ? { ...prev, sources: full } : prev)
+        return full
+      } catch { return null }
+    })()
+    enrichPromiseRef.current = p
+    p.finally(() => { if (enrichPromiseRef.current === p) enrichPromiseRef.current = null })
+    return p
+  }
+
+  // Pastikan `sources` buat anime yang lagi kebuka: kalau enrich background
+  // lagi jalan, tunggu dia (dibatasi timeout biar UI ga gantung selamanya).
+  // Kalau belum ada sama sekali, jalanin enrich sekarang pakai title anime.
+  const ensureSources = async (st: AnimeState): Promise<SourceEps[]> => {
+    if (st.sources?.length) return st.sources
+    const anchor: SourceEps = { prov: st.provider, url: st.url, eps: st.episodes }
+    const inFlight = enrichPromiseRef.current
+    if (inFlight) {
+      const got = await Promise.race([
+        inFlight,
+        new Promise<null>(r => setTimeout(() => r(null), 8000)),
+      ])
+      return got?.length ? got : [anchor]
+    }
+    const title = st.item?.title || st.info.title || ''
+    if (!title) return [anchor]
+    const got = await enrichSources(
+      { provider: st.provider, url: st.url, info: st.info, episodes: st.episodes }, title)
+    return got?.length ? got : [anchor]
   }
 
   const pickAnime = async (item: Item) => {
@@ -270,9 +307,10 @@ function AppInner() {
           : item.url.includes('oploverz') ? 'oploverz'
           : item.url.includes('nimegami') ? 'nimegami' : 'animasu'  // anoboy nonaktif
         const w = await probeOpen(prov, item.url)
-        if (w) {
-          openAnime(item, w)
-          enrichSources(w, item.title)  // plugin lain nyusul di background
+        if (w?.alive) {
+          const { alive: _alive, ...rest } = w
+          openAnime(item, rest)
+          enrichSources(rest, item.title)  // plugin lain nyusul di background
           return
         }
       }
@@ -283,38 +321,39 @@ function AppInner() {
       // Semua provider dicek BARENGAN. Otakudesu = primary: selama dia belum
       // jawab, provider lain yang sudah selesai nggak dipakai — tunggu primary
       // sampai PRIMARY_GRACE_MS. Lewat itu baru ambil hasil tercepat lainnya.
-      // Hasil probe yang kalah TIDAK dibuang: episodenya disimpan sebagai
-      // sources, biar pas episode dipilih semua plugin ikut di-scrape
-      // downloads-nya (bukan cuma yang menang).
+      // Hasil probe yang kalah TIDAK dibuang: episodes-nya disimpan sebagai
+      // sources (walau probe downloads-nya kosong), biar pas episode dipilih
+      // semua plugin ikut di-scrape downloads-nya (bukan cuma yang menang).
       const runs = targets.map(t => ({ t, p: probeOpen(t.prov, t.url) }))
       const primary = runs.find(r => r.t.prov === PRIMARY_PROVIDER) ?? runs[0]
       const rest = runs.filter(r => r !== primary)
 
+      const aliveOf = (v: Awaited<ReturnType<typeof probeOpen>> | null) => v?.alive ? v : null
       const primaryRes = await withGrace(primary.p, PRIMARY_GRACE_MS)
-      // Primary selesai dengan data -> pakai itu. Selesai kosong ATAU lewat
+      // Primary selesai hidup -> pakai itu. Selesai mati/kosong ATAU lewat
       // grace -> ambil hasil provider lain (yang sudah jalan barengan).
-      let win = primaryRes === GRACE || primaryRes === null ? null : primaryRes
-      if (!win) {
-        win = rest.length
-          ? await firstSettled(rest.map(r => r.p))
-          : (primaryRes === GRACE ? await primary.p : null)
+      let winRaw = primaryRes === GRACE || primaryRes === null ? null : (aliveOf(primaryRes) ?? primaryRes)
+      if (!winRaw?.alive) {
+        const alt = rest.length ? await firstSettled(rest.map(r => r.p)) : null
+        winRaw = alt?.alive ? alt : (primaryRes === GRACE ? await primary.p : winRaw)
       }
+      const win = winRaw?.alive ? winRaw : null
       if (win) {
-        // Probe yang kalah nggak dibuang: episodes-nya disimpan sebagai
-        // sources (pemenang di depan) buat scrape downloads lintas-plugin.
-        // Promise yang sama — hasil fulfilled dibaca ulang, bukan fetch baru.
+        // Tunggu semua probe kelar lalu rakit sources dari episodes mereka
+        // (yang hidup maupun yang probe-nya kosong) — pemenang di depan.
         const settled = await Promise.allSettled(runs.map(r => r.p))
         const filled: SourceEps[] = []
         for (const r of settled) {
-          if (r.status === 'fulfilled' && r.value) {
+          if (r.status === 'fulfilled' && r.value?.episodes?.length) {
             filled.push({ prov: r.value.provider, url: r.value.url, eps: r.value.episodes })
           }
         }
         const ordered = [
           { prov: win.provider, url: win.url, eps: win.episodes },
-          ...filled.filter(s => !(s.prov === win!.provider && s.url === win!.url)),
+          ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
         ]
-        openAnime(item, { ...win, sources: ordered.length > 1 ? ordered : undefined })
+        const { alive: _a, ...winRest } = win
+        openAnime(item, { ...winRest, sources: ordered.length > 1 ? ordered : undefined })
         return
       }
       // Sumber hasil resolve semuanya tanpa server aktif: minta daftar kandidat
@@ -326,18 +365,18 @@ function AppInner() {
   }
 
   const pickCandidate = (prov: string, url: string) => {
-    openDetail(null, prov, url).then(() => {}).catch(() => {})
-    // openDetail setAnime tanpa sources — enrich jalan dari state yang udah
-    // ke-commit (title dari info). fire-and-forget, cek url di dalam.
-    setTimeout(() => {
+    // Jalan dari hasil openDetail langsung (bukan setTimeout yang race sama
+    // commit state): enrich pakai info+episodes yang barusan dimuat.
+    openDetail(null, prov, url).then(() => {
       setAnime(prev => {
-        if (prev && !prev.sources?.length) {
-          const st = { provider: prev.provider, url: prev.url, info: prev.info, episodes: prev.episodes }
-          enrichSources(st, prev.info.title || prev.item?.title || '')
+        if (prev && prev.provider === prov && prev.url === url && !prev.sources?.length) {
+          enrichSources(
+            { provider: prev.provider, url: prev.url, info: prev.info, episodes: prev.episodes },
+            prev.info.title || prev.item?.title || '')
         }
         return prev
       })
-    }, 0)
+    }).catch(() => {})
   }
 
   // Klik kartu "Lanjutkan Nonton": buka detail anime dari provider-nya,
@@ -353,9 +392,10 @@ function AppInner() {
         ...(it as unknown as { anilist_id?: string }).anilist_id ? { id: (it as unknown as { anilist_id?: string }).anilist_id } : {},
       }
       const w = await probeOpen(it.provider, it.series_url)
-      if (!w) { setError('Sumber tidak tersedia. Coba lagi nanti.'); return }
-      openAnime(item, w)
-      enrichSources(w, it.title)  // plugin lain nyusul di background
+      if (!w?.alive) { setError('Sumber tidak tersedia. Coba lagi nanti.'); return }
+      const { alive: _alive, ...rest } = w
+      openAnime(item, rest)
+      enrichSources(rest, it.title)  // plugin lain nyusul di background
       if (it.ep_index >= 0 && it.ep_index < w.episodes.length) {
         // playEp baca state `anime` — set dulu, jalanin di tick berikutnya
         // biar state ke-commit sebelum playEp jalan.
@@ -404,9 +444,7 @@ function AppInner() {
     setProgressCtx(mkProgressCtx(idx))
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
-      const srcs: SourceEps[] = anime.sources?.length
-        ? anime.sources
-        : [{ prov: anime.provider, url: anime.url, eps: anime.episodes }]
+      const srcs = await ensureSources(anime)
       const merged = await mergedDownloads(srcs, idx, ep)
       const opts = merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options
       if (!opts.length) { setStreamError('Tidak ada server tersedia'); return }
@@ -465,7 +503,8 @@ function AppInner() {
         )}
         {view === 'anime' && anime && (
           <AnimeView anime={anime} onPlay={handlePlay}
-                     onDownload={handleDownload} onBack={goHome} />
+                     onDownload={handleDownload} onBack={goHome}
+                     onEnsureSources={ensureSources} />
         )}
         {view === 'player' && (
           <PlayerView stream={stream} error={streamError} onBack={() => setView('anime')}
@@ -1396,6 +1435,7 @@ interface AnimeViewProps {
   onPlay: (url: string, label: string, epIdx: number) => void
   onDownload: (opt: DownloadOpt, ep: Ep) => void
   onBack: () => void
+  onEnsureSources: (st: AnimeState) => Promise<SourceEps[]>
 }
 
 // Opsi server di modal: name = teks bersih (tanpa [res] prefix), label = raw server label
@@ -1405,7 +1445,7 @@ interface ResOption {
   label: string
 }
 
-function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
+function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: AnimeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   const [opts, setOpts] = useState<{ ep: Ep; options: DownloadOpt[] } | null>(null)
@@ -1437,9 +1477,9 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
       // Scrape downloads dari SEMUA plugin sumber (bukan cuma provider aktif)
       // secara paralel + progresif: hasil yang cepat langsung bisa dipilih,
       // yang lambat nyusul masuk dan menggeser urutan ke kualitas tertinggi.
-      const srcs: SourceEps[] = anime.sources?.length
-        ? anime.sources
-        : [{ prov: provider, url: anime.url, eps: episodes }]
+      // `sources` belum tentu keisi pas episode ini diklik (enrich background
+      // belum selesai) — tunggu dia dulu, jangan langsung nyerah 1 provider.
+      const srcs = await onEnsureSources(anime)
       let closed = false
       const final = await mergedDownloads(srcs, idx, ep, partial => {
         if (closed) return
