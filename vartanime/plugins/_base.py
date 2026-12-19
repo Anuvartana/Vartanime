@@ -29,15 +29,17 @@ HEADERS = {
 # inlined as `re.compile(...).fullmatch(url)` — CodeQL models that exact
 # expression as a sanitizer barrier and will not flag the fetch sinks below.
 _ALLOWED_HOST_RE = (
-  # Subdomains allowed (([\w-]+\.)*) — CDNs serve video from e.g.
+  # Subdomains allowed (([\\w-]+\\.)*) — CDNs serve video from e.g.
   # video.gdplayer.to. Anchored so evil-gdplayer.to still fails.
   r'^(?:https?://(?:'
   r'(?:[\w-]+\.)*otakudesu\.(?:blog|la)|(?:[\w-]+\.)*anoboy7\.com|'
+  r'(?:[\w-]+\.)*animasu\.dog|'
   r'(?:[\w-]+\.)*blogger\.com|(?:[\w-]+\.)*googlevideo\.com|'
   r'graphql\.anilist\.co|'
   r'(?:[\w-]+\.)*pixeldrain\.com|(?:[\w-]+\.)*mega\.co\.nz|'
   r'(?:[\w-]+\.)*mega\.co\.nz|(?:[\w-]+\.)*mega\.nz|(?:[\w-]+\.)*dl\.xtwap\.top|'
-  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com'
+  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com|'
+  r'(?:www\.)?yourupload\.com|(?:[\w-]+\.)*vidcache\.net'
   r')(?::\d+)?(?:[/?#].*)?)$'
 )
 _ALLOWED_RE = re.compile(_ALLOWED_HOST_RE, re.IGNORECASE)

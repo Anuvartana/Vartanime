@@ -21,7 +21,7 @@ from .downloads import (
 from . import discovery
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
-from .ext import blogger, gdrive, megaNZ, pdrain
+from .ext import blogger, gdrive, megaNZ, pdrain, yourupload
 from .ext.megaNZ import _mega_fid
 from .plugins._base import HEADERS, http_stream, resolve_url
 
@@ -104,6 +104,9 @@ def _dl_worker(jid, server_url, title, label=''):
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg,
                                             scraper=lambda u: blogger.scrape(u, q))
+    elif 'yourupload' in server_url.lower() or 'yourupload' in label.lower():
+      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
+                                            out=out, agg=agg, scraper=yourupload.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg)
@@ -140,6 +143,9 @@ def _play_cache_worker(jid, server_url, label):
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg,
                                             scraper=lambda u: blogger.scrape(u, q))
+    elif 'yourupload' in label.lower() or 'yourupload' in server_url.lower():
+      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                            out=out, agg=agg, scraper=yourupload.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
@@ -284,8 +290,8 @@ class _Handler(BaseHTTPRequestHandler):
 
   @staticmethod
   def _pool():
-    # Fallback resolve order: otakudesu first, anoboy backup.
-    return [(n, _load_plugin(n)) for n in ('otakudesu', 'anoboy')]
+    # Fallback resolve order: otakudesu first, anoboy backup, animasu last.
+    return [(n, _load_plugin(n)) for n in ('otakudesu', 'anoboy', 'animasu')]
 
   def _discover(self, q):
     # List layer (AniList) — item shape {id anilist-*, title, image, ...}.
@@ -348,6 +354,12 @@ class _Handler(BaseHTTPRequestHandler):
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
         return self._json(500, {'error': 'Gagal resolve stream Blogger.'})
+      # YourUpload embed (animasu mirrors): embed page → vidcache MP4.
+      if 'yourupload' in label or 'yourupload.com' in url.lower():
+        target = yourupload.scrape(url)
+        if target:
+          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
+        return self._json(500, {'error': 'Gagal resolve stream YourUpload.'})
       # Route by label (server name) + URL — mirrors the download routing.
       if 'mega' in label or 'mega' in url.lower():
         return self._play_mega_stream(url)
