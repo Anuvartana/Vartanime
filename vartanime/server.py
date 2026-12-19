@@ -290,8 +290,9 @@ class _Handler(BaseHTTPRequestHandler):
 
   @staticmethod
   def _pool():
-    # Fallback resolve order: otakudesu first, anoboy backup, animasu last.
-    return [(n, _load_plugin(n)) for n in ('otakudesu', 'anoboy', 'animasu')]
+    # Fallback resolve order: otakudesu first, animasu backup.
+    # anoboy nonaktif sementara (plugin tetap ada, tinggal balikin di sini).
+    return [(n, _load_plugin(n)) for n in ('otakudesu', 'animasu')]
 
   def _discover(self, q):
     # List layer (AniList) — item shape {id anilist-*, title, image, ...}.
@@ -309,9 +310,10 @@ class _Handler(BaseHTTPRequestHandler):
       return self._json(200, {'results': discovery.search(q('q', ''), 8)})
     if tab == 'latest':
       # "Rilis Terbaru" rail: scrape home; fallback provider when empty.
+      # anoboy nonaktif — fallback ke animasu.
       items = _load_plugin('otakudesu').latest()
       if not items:
-        items = _load_plugin('anoboy').latest()
+        items = _load_plugin('animasu').latest()
       return self._json(200, {'items': items})
     if tab == 'alpha':
       sort_map = {
