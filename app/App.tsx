@@ -1699,6 +1699,13 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
 function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: ProgressCtx | null }) {
   const { s } = useTheme()
+  // ponytail: di web, p.play() di setup callback itu no-op (element <video>
+  // belum mount; VideoPlayerWeb.play() loop ke _mountedVideos yang masih
+  // kosong), lalu mountVideoView nge-pause video baru karena video pertama
+  // (dirinya sendiri) masih paused. Jadi autoplay harus dipanggil ulang
+  // dari effect setelah mount — bukan dari setup. Lihat
+  // node_modules/expo-video/build/VideoPlayer.web.js (mountVideoView /
+  // _synchronizeWithFirstVideo) + probe headless Chrome 2026-12-20.
   const player = useVideoPlayer(stream, p => { p.loop = false; p.timeUpdateEventInterval = 5; p.play() })
   const ctxRef = useRef<ProgressCtx | null>(progressCtx)
   ctxRef.current = progressCtx
@@ -1754,6 +1761,23 @@ function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: Progr
     ]
     return () => { subs.forEach(s2 => s2.remove()) }
   }, [player, sendProgress])
+
+  // ponytail: autoplay sesungguhnya di sini, BUKAN di setup callback
+  // useVideoPlayer (di web itu no-op sebelum element mount — lihat komentar
+  // di atas useVideoPlayer). VideoCore adalah parent dari VideoView, dan
+  // React jalanin effect child duluan, jadi mounting effect VideoView
+  // (mountVideoView) sudah kelar sebelum effect ini jalan — _mountedVideos
+  // keisi, p.play() nyampe ke element beneran. Setup callback tetap
+  // dibiarin p.play() buat native (Android/iOS player-nya langsung ada,
+  // beda dengan web). play() di web return Promise: kalo autoplay policy
+  // nge-reject, exception-nya unhandled rejection — swallow aja,
+  // nativeControls tetap bisa play manual.
+  useEffect(() => {
+    try {
+      const r = player.play() as unknown
+      if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
+    } catch { /* nativeControls fallback */ }
+  }, [player])
 
   // Flush terakhir pas unmount/pindah episode (VideoCore di-remount per ep_url).
   useEffect(() => () => { sendProgress(posRef.current, durRef.current) }, [sendProgress])
