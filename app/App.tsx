@@ -1088,7 +1088,8 @@ function Btn({ primary, play, ghost, small, disabled, onPress, icon, children, s
                  s.btn, small && s.btnSmall,
                  primary ? s.btnPrimary : play ? s.btnPlay : s.btnGhost,
                  Platform.OS === 'web' && { zIndex: 0 },
-                 Platform.OS === 'web' && { transition: 'transform 0.2s ease' },
+                 // RNW web-only CSS transition; RN ViewStyle gak punya `transition` — cast biar array style valid
+                 Platform.OS === 'web' && ({ transition: 'transform 0.2s ease' } as unknown as ViewStyle),
                  disabled && s.btnDisabled,
                  pressed && { transform: [{ scale: 0.97 }] },
                  style,
