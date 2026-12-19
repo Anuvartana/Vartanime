@@ -180,6 +180,23 @@ def detail(series_id):
     conn.close()
 
 
+def detail_by_key(provider, series_url):
+  # Resolve by the stable identity (provider + series_url) — used by the
+  # anime page to fetch episode badges without knowing the numeric id.
+  init_db()
+  conn = _conn()
+  try:
+    row = conn.execute(
+      'SELECT id FROM series WHERE series_key=?',
+      (f"{provider}|{series_url}",)).fetchone()
+    if row is None:
+      return None
+    sid = row[0]
+  finally:
+    conn.close()
+  return detail(sid)
+
+
 def resume(provider, series_url, ep_url, ep_index=None):
   # Exact URL first; ep_index fallback rescues rows whose ep_url moved
   # (provider slug change). Returns {} when never watched.

@@ -19,6 +19,7 @@ from .downloads import (
   _is_mega_link, _safe_name,
 )
 from . import discovery
+from . import history as _history
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
 from .ext import berkasdrive, blogger, filedon, gdrive, megaNZ, pdrain, yourupload
@@ -249,6 +250,12 @@ class _Handler(BaseHTTPRequestHandler):
       if not url:
         return self._json(400, {'error': 'url required'})
       return self._proxy_stream(url)
+    if p.path == '/api/history':
+      return self._history_get(parse_qs(p.query))
+    if p.path == '/api/history/detail':
+      return self._history_detail(parse_qs(p.query))
+    if p.path == '/api/history/resume':
+      return self._history_resume(parse_qs(p.query))
     if p.path.startswith('/api/'):
       return self._api(p.path, parse_qs(p.query))
     self._static(p.path)
@@ -263,6 +270,10 @@ class _Handler(BaseHTTPRequestHandler):
       return self._download(self._body())
     if p.path == '/api/resolve':
       return self._api_resolve(self._body())
+    if p.path == '/api/history/progress':
+      return self._history_progress(self._body())
+    if p.path == '/api/history/clear':
+      return self._history_clear(self._body())
     self._json(404, {'error': 'not found'})
 
   def do_OPTIONS(self):
@@ -356,6 +367,108 @@ class _Handler(BaseHTTPRequestHandler):
     candidates = _resolve_candidates(self._pool(), title) if (want or not sources) else []
     return self._json(200, {'id': body.get('id'), 'sources': sources,
                             'candidates': candidates})
+
+  # -- Watch history (SQLite, vartanime/history.py) ----------------------
+  # Trust boundary is HERE: provider allowlist, string truncation, numeric
+  # coercion. history.py stores what it is given; URLs are never fetched
+  # (stored as strings only) so there's no new SSRF surface.
+
+  @staticmethod
+  def _h_str(v, limit):
+    return str(v or '')[:limit]
+
+  @staticmethod
+  def _h_float(v):
+    try:
+      return max(0.0, float(v))
+    except (TypeError, ValueError):
+      return 0.0
+
+  @staticmethod
+  def _h_int(v, default=0):
+    try:
+      return int(v)
+    except (TypeError, ValueError):
+      return default
+
+  def _history_progress(self, body):
+    try:
+      provider = body.get('provider') or ''
+      if provider not in _providers() or not re.fullmatch(r'[A-Za-z0-9_]+', provider):
+        return self._json(400, {'error': 'unknown provider'})
+      data = {
+        'provider': provider,
+        'series_url': self._h_str(body.get('series_url'), 2000),
+        'title': self._h_str(body.get('title'), 300),
+        'image': self._h_str(body.get('image'), 2000),
+        'anilist_id': self._h_str(body.get('anilist_id'), 64) or None,
+        'ep_url': self._h_str(body.get('ep_url'), 2000),
+        'ep_title': self._h_str(body.get('ep_title'), 300),
+        'ep_index': self._h_int(body.get('ep_index')),
+        'position_sec': self._h_float(body.get('position_sec')),
+        'duration_sec': self._h_float(body.get('duration_sec')),
+      }
+      if not data['series_url'] or not data['ep_url']:
+        return self._json(400, {'error': 'series_url and ep_url required'})
+      r = _history.upsert_progress(data)
+      return self._json(200, {'ok': True, 'status': r['status'],
+                              'series_id': r['series_id']})
+    except Exception as e:
+      return self._err(e)
+
+  def _history_get(self, qs):
+    def q(k, d=''):
+      return (qs.get(k) or [d])[0]
+    try:
+      tab = q('tab', 'continue')
+      limit = max(1, min(100, self._h_int(q('limit', '20'), 20)))
+      offset = max(0, self._h_int(q('offset', '0'), 0))
+      if tab == 'continue':
+        return self._json(200, {'items': _history.list_continue(limit)})
+      if tab == 'series':
+        return self._json(200, {'items': _history.list_series(limit, offset)})
+      return self._json(400, {'error': f'unknown tab: {tab}'})
+    except Exception as e:
+      return self._err(e)
+
+  def _history_detail(self, qs):
+    def q(k, d=''):
+      return (qs.get(k) or [d])[0]
+    try:
+      if q('series_id'):
+        d = _history.detail(self._h_int(q('series_id'), -1))
+      else:
+        provider = q('provider')
+        if provider not in _providers():
+          return self._json(400, {'error': 'unknown provider'})
+        d = _history.detail_by_key(provider, q('series_url'))
+      if d is None:
+        return self._json(404, {'error': 'series not in history'})
+      return self._json(200, d)
+    except Exception as e:
+      return self._err(e)
+
+  def _history_resume(self, qs):
+    def q(k, d=''):
+      return (qs.get(k) or [d])[0]
+    try:
+      provider = q('provider')
+      if provider not in _providers():
+        return self._json(400, {'error': 'unknown provider'})
+      ep_index = q('ep_index')
+      r = _history.resume(provider, q('series_url'), q('ep_url'),
+                          int(ep_index) if ep_index != '' else None)
+      return self._json(200, r)
+    except Exception as e:
+      return self._err(e)
+
+  def _history_clear(self, body):
+    try:
+      sid = body.get('series_id')
+      _history.clear(self._h_int(sid, -1) if sid is not None else None)
+      return self._json(200, {'ok': True})
+    except Exception as e:
+      return self._err(e)
 
   def _play(self, body):
     try:
