@@ -18,20 +18,24 @@ def search_anime(query):
 @safe([])
 @cached(ttl=300)
 def latest():
-  # Home page: latest posts with posters.
+  # Home "Popular" table (table.ztable): poster in td.zvithumb, judul di
+  # anchor dalam td.zvidesc satu baris. Anchor poster doang gak punya text.
   soup = fetch_soup(f'{BASE}/')
   items = []
-  for a in soup.find_all('a', href=True):
-    if '/anime/' not in a['href']:
+  for row in soup.select('table.ztable tr'):
+    desc = row.find('td', class_='zvidesc')
+    a = desc.find('a', href=True) if desc else None
+    img = row.find('img')
+    if not a or not img:
       continue
-    img = a.find('img')
-    src = (img.get('src') or img.get('data-src') or '') if img else ''
+    src = img.get('src') or img.get('data-src') or ''
     if not src:
       continue
     src = src if src.startswith('http') else BASE + src
+    href = a['href']
     items.append({
-      'title': (a.get('title') or '').strip() or a.get_text(' ', strip=True),
-      'url': BASE + a['href'],
+      'title': a.get_text(' ', strip=True),
+      'url': href if href.startswith('http') else BASE + href,
       'image': src,
       'image_full': full_image(src),
     })
