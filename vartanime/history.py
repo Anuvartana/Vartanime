@@ -63,7 +63,10 @@ def init_db():
 
 
 def _now():
-  return int(time.time())
+  # Fractional seconds: two upserts within the same wall-clock second must
+  # still order correctly ("newest episode" queries). Columns are declared
+  # INTEGER but SQLite affinity stores REAL losslessly when fractional.
+  return time.time()
 
 
 def _status(position_sec, duration_sec):
@@ -114,3 +117,106 @@ def upsert_progress(d):
   finally:
     conn.close()
   return {'status': status, 'series_id': sid}
+
+
+def _rows(sql, args=()):
+  init_db()
+  conn = _conn()
+  try:
+    return [dict(r) for r in conn.execute(sql, args)]
+  finally:
+    conn.close()
+
+
+def list_continue(limit=20):
+  # One item per series: its newest watching episode, newest first.
+  # ponytail: correlated MAX subquery is fine at history scale (hundreds
+  # of series, not millions) — no window-function cleverness needed.
+  return _rows(
+    "SELECT s.id AS series_id, s.provider, s.series_url, s.title, s.image,"
+    " e.ep_url, e.ep_title, e.ep_index, e.position_sec, e.duration_sec,"
+    " e.updated_at"
+    " FROM series s JOIN episode_progress e ON e.series_id = s.id"
+    " WHERE e.status = 'watching'"
+    " AND e.updated_at = (SELECT MAX(e2.updated_at) FROM episode_progress e2"
+    "                     WHERE e2.series_id = s.id AND e2.status = 'watching')"
+    " ORDER BY e.updated_at DESC LIMIT ?",
+    (int(limit),))
+
+
+def list_series(limit=20, offset=0):
+  # "Last" episode fields come from the series' newest progress row.
+  return _rows(
+    "SELECT s.id AS series_id, s.title, s.image, s.provider, s.series_url,"
+    " s.anilist_id,"
+    " (SELECT e.ep_title FROM episode_progress e WHERE e.series_id = s.id"
+    "  ORDER BY e.updated_at DESC LIMIT 1) AS last_ep_title,"
+    " (SELECT e.position_sec FROM episode_progress e WHERE e.series_id = s.id"
+    "  ORDER BY e.updated_at DESC LIMIT 1) AS last_position_sec,"
+    " (SELECT MAX(e.updated_at) FROM episode_progress e"
+    "  WHERE e.series_id = s.id) AS last_updated_at,"
+    " (SELECT COUNT(*) FROM episode_progress e WHERE e.series_id = s.id"
+    "  AND e.status = 'watching') AS eps_watching,"
+    " (SELECT COUNT(*) FROM episode_progress e WHERE e.series_id = s.id"
+    "  AND e.status = 'completed') AS eps_completed"
+    " FROM series s ORDER BY s.updated_at DESC LIMIT ? OFFSET ?",
+    (int(limit), int(offset)))
+
+
+def detail(series_id):
+  init_db()
+  conn = _conn()
+  try:
+    row = conn.execute('SELECT * FROM series WHERE id=?',
+                       (int(series_id),)).fetchone()
+    if row is None:
+      return None
+    eps = [dict(r) for r in conn.execute(
+      'SELECT ep_index, ep_url, ep_title, position_sec, duration_sec,'
+      ' status, updated_at FROM episode_progress WHERE series_id=?'
+      ' ORDER BY ep_index ASC', (int(series_id),))]
+    return {'series': dict(row), 'episodes': eps}
+  finally:
+    conn.close()
+
+
+def resume(provider, series_url, ep_url, ep_index=None):
+  # Exact URL first; ep_index fallback rescues rows whose ep_url moved
+  # (provider slug change). Returns {} when never watched.
+  init_db()
+  conn = _conn()
+  try:
+    sid_row = conn.execute(
+      'SELECT id FROM series WHERE series_key=?',
+      (f"{provider}|{series_url}",)).fetchone()
+    if sid_row is None:
+      return {}
+    sid = sid_row[0]
+    row = conn.execute(
+      'SELECT position_sec, duration_sec, status, ep_index'
+      ' FROM episode_progress WHERE series_id=? AND ep_url=?',
+      (sid, ep_url)).fetchone()
+    if row is None and ep_index is not None:
+      row = conn.execute(
+        'SELECT position_sec, duration_sec, status, ep_index'
+        ' FROM episode_progress WHERE series_id=? AND ep_index=?',
+        (sid, int(ep_index))).fetchone()
+    if row is None:
+      return {}
+    return {'position_sec': row[0], 'duration_sec': row[1],
+            'status': row[2], 'ep_index': row[3]}
+  finally:
+    conn.close()
+
+
+def clear(series_id=None):
+  init_db()
+  conn = _conn()
+  try:
+    if series_id is None:
+      conn.execute('DELETE FROM series')
+    else:
+      conn.execute('DELETE FROM series WHERE id=?', (int(series_id),))
+    conn.commit()
+  finally:
+    conn.close()
