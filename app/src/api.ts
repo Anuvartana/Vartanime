@@ -111,6 +111,6 @@ export const api = {
   episodes: (u: string, p: string) => get<{ episodes: Ep[] }>(`/api/episodes?url=${encodeURIComponent(u)}&provider=${p}`),
   downloads: (u: string, p: string) => get<{ options: DownloadOpt[] }>(`/api/downloads?url=${encodeURIComponent(u)}&provider=${p}`),
   play: (u: string, l: string) => post<PlayResp>('/api/play', { server_url: u, label: l }),
-  download: (u: string, t: string) => post<unknown>('/api/download', { server_url: u, title: t }),
+  download: (u: string, t: string, l?: string) => post<unknown>('/api/download', { server_url: u, title: t, label: l ?? '' }),
   jobs: () => get<{ jobs: Job[] }>('/api/jobs'),
 }

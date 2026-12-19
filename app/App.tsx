@@ -255,7 +255,7 @@ function AppInner() {
 
   const handleDownload = (opt: DownloadOpt, ep: Ep) => {
     const base = (anime?.info.title || (anime?.item && anime.item.title) || '').replace(/\s+Subtitle Indonesia.*$/i, '')
-    api.download(opt.url, `${base} — ${ep.title}`).catch(err => setError(eMsg(err)))
+    api.download(opt.url, `${base} — ${ep.title}`, opt.label).catch(err => setError(eMsg(err)))
   }
 
   if (!fontsLoaded) return null
@@ -1177,7 +1177,8 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
     finally { setBusy(false) }
   }
 
-  const pickList = useMemo(() => (opts ? [...opts.options].reverse() : []), [opts])
+  const pickList = useMemo(() => (opts ? opts.options : []), [opts])
+  const QUALITY_ORDER: Record<string, number> = { '720p': 0, '480p': 1, '360p': 2 }
 
   const groups = useMemo(() => {
     const map = new Map<string, ResOption[]>()
@@ -1190,7 +1191,9 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
       if (!map.has(res)) map.set(res, [])
       map.get(res)!.push({ name, url: o.url, label: o.label })
     })
-    return [...map.entries()].map(([res, options]) => ({ res, options }))
+    return [...map.entries()]
+      .map(([res, options]) => ({ res, options }))
+      .sort((a, b) => (QUALITY_ORDER[a.res] ?? 99) - (QUALITY_ORDER[b.res] ?? 99))
   }, [pickList])
 
   useEffect(() => {

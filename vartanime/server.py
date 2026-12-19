@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 from .downloads import (
-  _compatible_servers, _download_mega, _download_pdrain,
+  _compatible_servers, _download_mega, _download_pdrain, _expand_blogger_options,
   _is_mega_link, _safe_name,
 )
 from . import discovery
@@ -83,7 +83,13 @@ class _JobBar:
       _jobs[self.jid]["done"] += n
 
 
-def _dl_worker(jid, server_url, title):
+def _quality_of(label):
+  # "[720p] Blogger 1" -> '720p'; no bracket/no height -> None (best available).
+  m = re.match(r'\[(720p|480p|360p)\]', (label or '').strip(), re.I)
+  return m.group(1).lower() if m else None
+
+
+def _dl_worker(jid, server_url, title, label=''):
   out = io.StringIO()
   agg = _JobBar(jid)
   try:
@@ -93,9 +99,11 @@ def _dl_worker(jid, server_url, title):
     elif 'gdrive' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg, scraper=gdrive.scrape)
-    elif 'blogger' in server_url.lower():
+    elif 'blogger' in server_url.lower() or 'blogger' in label.lower():
+      q = _quality_of(label)
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg, scraper=blogger.scrape)
+                                            out=out, agg=agg,
+                                            scraper=lambda u: blogger.scrape(u, q))
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg)
@@ -127,9 +135,11 @@ def _play_cache_worker(jid, server_url, label):
     elif 'gdrive' in label.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg, scraper=gdrive.scrape)
-    elif 'blogger' in label.lower() or 'blogger.com/video.g' in server_url.lower():
+    elif 'blogger' in label.lower() or 'blogger' in server_url.lower():
+      q = _quality_of(label)
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg, scraper=blogger.scrape)
+                                            out=out, agg=agg,
+                                            scraper=lambda u: blogger.scrape(u, q))
     else:
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
@@ -262,7 +272,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._json(200, {'episodes': _load_plugin(provider).episodes(q('url'))})
       if path == '/api/downloads':
         dl = _load_plugin(provider).downloads(q('url'))
-        options = _filter_live([{'label': name, 'url': url} for name, url in _compatible_servers(dl)])
+        options = _filter_live([{'label': name, 'url': url}
+                                for name, url in _expand_blogger_options(_compatible_servers(dl))])
         return self._json(200, {'options': options})
       if path == '/api/jobs':
         with _jobs_lock:
@@ -331,8 +342,9 @@ class _Handler(BaseHTTPRequestHandler):
       url = body.get('server_url', '')
       label = body.get('label', '').lower()
       # Blogger embed (otakudesu.la mirrors): token page → googlevideo URL.
+      # Height comes from the label bracket ([720p] …) the user picked.
       if 'blogger' in label or 'blogger.com/video.g' in url.lower():
-        target = blogger.scrape(url)
+        target = blogger.scrape(url, _quality_of(body.get('label', '')))
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
         return self._json(500, {'error': 'Gagal resolve stream Blogger.'})
@@ -541,12 +553,13 @@ class _Handler(BaseHTTPRequestHandler):
   def _download(self, body):
     try:
       url, title = body['server_url'], body['title']
+      label = body.get('label', '')
       with _jobs_lock:
         _job_seq[0] += 1
         jid = _job_seq[0]
         _jobs[jid] = {'id': jid, 'title': title, 'status': 'running',
                       'done': 0, 'total': 0, 'dest': None, 'size': 0, 'error': None}
-      threading.Thread(target=_dl_worker, args=(jid, url, title), daemon=True).start()
+      threading.Thread(target=_dl_worker, args=(jid, url, title, label), daemon=True).start()
       return self._json(200, {'job_id': jid})
     except Exception as e:
       return self._err(e)

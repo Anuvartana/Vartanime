@@ -53,6 +53,34 @@ def _compatible_servers(dl_links):
   return options
 
 
+def _expand_blogger_options(options):
+  # Otakudesu downloads() returns one Blogger embed per mirror; the embed
+  # itself carries 720p+360p muxed renditions. Expand each blogger option
+  # into one option per available height ([720p] Blogger…, [360p] Blogger…)
+  # so the episode modal can offer it; play/download pass the picked height
+  # via the label bracket (see server.py). Non-blogger options pass through.
+  # Expense: one embed-page fetch per mirror (cached 120s in blogger.py).
+  out = []
+  for label, url in options:
+    low = label.lower()
+    if 'blogger' not in low and 'blogger.com/video.g' not in url.lower():
+      out.append((label, url))
+      continue
+    fmts = None
+    try:
+      from .ext import blogger as _blogger
+      fmts = _blogger.list_formats(url)
+    except Exception:
+      fmts = None
+    if not fmts:
+      out.append((label, url))  # unprobeable → keep as-is, scrape() still resolves
+      continue
+    bare = label.split('] ', 1)[-1] if '] ' in label else label
+    for hlabel, _direct in fmts:
+      out.append((f'[{hlabel}] {bare}', url))
+  return out
+
+
 def _download_mega(server_url, safe, downloads_dir, out=None, agg=None):
   # Download a Mega file. Returns (dest, size, reason). reason None = success.
   try:
