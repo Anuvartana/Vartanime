@@ -9,7 +9,7 @@ import re
 _MAP_FILE = os.path.join(os.path.expanduser("~"), ".vartanime", "map.json")
 # Bump tiap scorer/ladder di file ini berubah → entry cache lama (yang bisa
 # ngarah ke season/entry salah) otomatis diabaikan tanpa migrasi manual.
-_MAP_VER = 'v6|'
+_MAP_VER = 'v7|'
 _map = {}
 try:
   with open(_MAP_FILE) as f:

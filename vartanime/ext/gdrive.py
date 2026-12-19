@@ -228,6 +228,49 @@ def _gdplayer_url(url):
 
 
 
+def _drive_id(url):
+  # drive.google.com/open?id=X, /file/d/X/, or a gdriveplayer.me embed2.php
+  # whose ?link= param wraps the drive URL (nimegami Komikcast mirrors).
+  m = re.search(r'[?&]id=([A-Za-z0-9_-]+)', url) or \
+    re.search(r'/file/d/([A-Za-z0-9_-]+)', url) or \
+    re.search(r'link=[^&]*?id=([A-Za-z0-9_-]+)', url)
+  return m.group(1) if m else None
+
+
+def _drive_url(url):
+  # Standard uc-export hop: drive 303s to a usercontent host, then to a
+  # googleusercontent videoplayback URL for public files. Dead/removed ids
+  # land on an error page (no redirect) -> None upstream.
+  fid = _drive_id(url)
+  if not fid:
+    return None
+  uc = f'https://drive.google.com/uc?export=download&confirm=t&id={fid}'
+  final, status, headers, _ = http_get(uc, timeout=20)
+  ctype = (headers.get('Content-Type') or '').lower()
+  if status in (200, 206) and ('video/' in ctype or 'googleusercontent' in final):
+    return final
+  return None
+
+
+def _gdriveplayer_url(url):
+  # gdriveplayer.me embed page. Host often unreachable (TCP timeout from
+  # some networks) — fall back to the wrapped drive id straight away.
+  fid = _drive_id(url)
+  try:
+    final, status, headers, body = http_get(url, timeout=15)
+    text = body.decode('utf-8', 'replace')
+    m = re.search(r'https://[^\s"\'<>]+googleusercontent[^\s"\'<>]*', text) or \
+      re.search(r'https://[^\s"\'<>]+\.mp4[^\s"\'<>]*', text)
+    if m:
+      return m.group(0)
+    inner = re.search(r'https://drive\.google\.com/[^\s"\'<>]+', text)
+    if inner:
+      return _drive_url(inner.group(0))
+  except Exception:
+    pass  # embed host down -> direct drive hop below
+  return _drive_url(url) if fid else None
+
+
 def scrape(url):
   try:
     if 'xtwap' in url.lower():
@@ -235,10 +278,13 @@ def scrape(url):
       if target is None:
         print(style("⚠ GDrive: link download tidak ditemukan", Palette.warning))
       return _video_url(target) if target else None
-    if 'gdplayer' in url.lower():
+    if 'gdplayer' in url.lower() and 'gdriveplayer' not in url.lower():
       target = _gdplayer_url(url)
       if target is None:
         print(style("⚠ GDrive stream tidak tersedia (server may be gated)", Palette.warning))
+      return _video_url(target) if target else None
+    if 'gdriveplayer' in url.lower() or 'drive.google.com' in url.lower():
+      target = _gdriveplayer_url(url) if 'gdriveplayer' in url.lower() else _drive_url(url)
       return _video_url(target) if target else None
     print(style(f"⚠ Bukan link GDrive: {url[:60]}", Palette.warning))
     return None

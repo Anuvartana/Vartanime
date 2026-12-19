@@ -9,7 +9,7 @@ from .plugins._base import http_download, resolve_url
 from .ui import print_error, print_warning, progress
 
 # Server-name prefixes the app can download from.
-_COMPATIBLE = {'pdrain', 'pixeldrain', 'mega', 'gdrive', 'desustream', 'blogger', 'yourupload', 'filedon'}
+_COMPATIBLE = {'pdrain', 'pixeldrain', 'mega', 'gdrive', 'desustream', 'blogger', 'yourupload', 'filedon', 'berkasdrive'}
 
 
 def _is_mega_link(url, name=''):

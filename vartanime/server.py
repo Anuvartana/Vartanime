@@ -21,7 +21,7 @@ from .downloads import (
 from . import discovery
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
-from .ext import blogger, filedon, gdrive, megaNZ, pdrain, yourupload
+from .ext import berkasdrive, blogger, filedon, gdrive, megaNZ, pdrain, yourupload
 from .ext.megaNZ import _mega_fid
 from .plugins._base import HEADERS, http_stream, resolve_url
 
@@ -110,6 +110,9 @@ def _dl_worker(jid, server_url, title, label=''):
     elif 'filedon' in server_url.lower() or 'filedon' in label.lower():
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg, scraper=filedon.scrape)
+    elif 'berkasdrive' in server_url.lower() or 'berkasdrive' in label.lower():
+      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
+                                            out=out, agg=agg, scraper=berkasdrive.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg)
@@ -138,7 +141,7 @@ def _play_cache_worker(jid, server_url, label):
       dest, size, reason = existing[0], os.path.getsize(existing[0]), None
     elif 'mega' in label.lower() or _is_mega_link(server_url):
       dest, size, reason = _download_mega(server_url, h, _PLAY_CACHE, out=out, agg=agg)
-    elif 'gdrive' in label.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
+    elif 'gdrive' in label.lower() or 'gdriveplayer' in server_url.lower() or 'drive.google.com' in server_url.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg, scraper=gdrive.scrape)
     elif 'blogger' in label.lower() or 'blogger' in server_url.lower():
@@ -152,6 +155,9 @@ def _play_cache_worker(jid, server_url, label):
     elif 'filedon' in label.lower() or 'filedon' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg, scraper=filedon.scrape)
+    elif 'berkasdrive' in label.lower() or 'berkasdrive' in server_url.lower():
+      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                            out=out, agg=agg, scraper=berkasdrive.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
@@ -296,9 +302,9 @@ class _Handler(BaseHTTPRequestHandler):
 
   @staticmethod
   def _pool():
-    # Fallback resolve order: otakudesu first, animasu backup, oploverz last.
+    # Fallback resolve order: otakudesu first, animasu backup, oploverz, nimegami last.
     # anoboy nonaktif sementara (plugin tetap ada, tinggal balikin di sini).
-    return [(n, _load_plugin(n)) for n in ('otakudesu', 'animasu', 'oploverz')]
+    return [(n, _load_plugin(n)) for n in ('otakudesu', 'animasu', 'oploverz', 'nimegami')]
 
   def _discover(self, q):
     # List layer (AniList) — item shape {id anilist-*, title, image, ...}.
@@ -374,10 +380,16 @@ class _Handler(BaseHTTPRequestHandler):
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
         return self._json(500, {'error': 'Gagal resolve stream FileDon.'})
+      # BerkasDrive download path (nimegami mirrors): interstitial → direct MP4.
+      if 'berkasdrive' in label or 'berkasdrive' in url.lower() or '/download/' in url.lower() and 'nimegami' in url.lower():
+        target = berkasdrive.scrape(url)
+        if target:
+          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
+        return self._json(500, {'error': 'Gagal resolve stream BerkasDrive.'})
       # Route by label (server name) + URL — mirrors the download routing.
       if 'mega' in label or 'mega' in url.lower():
         return self._play_mega_stream(url)
-      if 'gdrive' in label or 'xtwap' in url.lower() or 'gdplayer' in url.lower():
+      if 'gdrive' in label or 'gdriveplayer' in url.lower() or 'drive.google.com' in url.lower() or 'xtwap' in url.lower() or 'gdplayer' in url.lower():
         target = gdrive.scrape(url)
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
