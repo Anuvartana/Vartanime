@@ -475,8 +475,8 @@ function LogoButton({ onPress }: { onPress: () => void }) {
         <Ic.playLg color={C.white} size={20} />
       </LinearGradient>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
-        <Text style={s.logoText}>INDO</Text>
-        <GradText style={s.logoText} size={18}>NIME</GradText>
+        <Text style={s.logoText}>VART</Text>
+        <GradText style={s.logoText} size={18}>ANIME</GradText>
       </View>
     </Pressable>
   )
@@ -761,9 +761,9 @@ function Hero({ items, onPick }: HeroProps) {
         <Animated.View style={{ flex: 1, transform: [{ scale }] }}>
           <HeroImg it={it} style={s.heroBg} />
         </Animated.View>
-        <LinearGradient colors={['rgba(15,15,35,0.92)', 'rgba(15,15,35,0.6)', 'rgba(15,15,35,0.25)']}
+        <LinearGradient colors={['rgba(6,38,53,0.92)', 'rgba(6,38,53,0.6)', 'rgba(6,38,53,0.25)']}
                         locations={[0, 0.45, 1]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={s.heroVeilH} />
-        <LinearGradient colors={['rgba(15,15,35,0)', C.bg]} locations={[0.35, 1]}
+        <LinearGradient colors={['rgba(6,38,53,0)', C.bg]} locations={[0.35, 1]}
                         start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={s.heroVeilV} />
       </View>
 
@@ -787,7 +787,7 @@ function Hero({ items, onPick }: HeroProps) {
           </View>
         </View>
         <Image source={{ uri: it.image_full || it.image }} contentFit="cover"
-               transition={300} style={[s.heroCover, { width: coverW }, desktop && { borderColor: 'rgba(167,139,250,0.22)' }]} />
+               transition={300} style={[s.heroCover, { width: coverW }, desktop && { borderColor: 'rgba(56,189,248,0.22)' }]} />
       </View>
 
       {n > 1 && (
@@ -863,7 +863,7 @@ function GenreChips({ genres, active, onPick }: GenreChipsProps) {
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 0, flexGrow: 0, flexShrink: 0 }}>
       <View style={s.chips}>
         {genres.map(g => (
-          <Pressable key={g} onPress={() => onPick(g)} style={[s.chip, g === active && { boxShadow: '0 4px 16px rgba(124,58,237,0.4)' }]}
+          <Pressable key={g} onPress={() => onPick(g)} style={[s.chip, g === active && { boxShadow: '0 4px 16px rgba(2,132,199,0.4)' }]}
                      accessibilityRole="button" accessibilityState={{ selected: g === active }}>
             {g === active && (
               <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
@@ -953,7 +953,7 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
       <View style={[s.chips, fullPage && { marginBottom: 8 }]}>
         {SORT_MODES.map(m => (
           <Pressable key={m.key} onPress={() => setSort(m.key)}
-                     style={[s.chip, m.key === sort && { boxShadow: '0 4px 16px rgba(124,58,237,0.4)' }]}
+                     style={[s.chip, m.key === sort && { boxShadow: '0 4px 16px rgba(2,132,199,0.4)' }]}
                      accessibilityRole="button" accessibilityState={{ selected: m.key === sort }}>
             {m.key === sort && (
               <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
@@ -1044,7 +1044,7 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
       </View>
       {showFade && (
         <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 80,
-                       backgroundColor: 'rgba(15,15,35,0)', // transparent placeholder
+                       backgroundColor: 'rgba(6,38,53,0)', // transparent placeholder
                        // Linear gradient approximation via overlapping views
                        pointerEvents: 'none' }}>
           <LinearGradient colors={['transparent', C.bg]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
@@ -1617,8 +1617,8 @@ function Footer({ onJump, onNavigate }: FooterProps) {
               <Ic.playLg color={C.white} size={20} />
             </LinearGradient>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
-              <Text style={s.logoText}>INDO</Text>
-              <GradText style={s.logoText} size={18}>NIME</GradText>
+              <Text style={s.logoText}>VART</Text>
+              <GradText style={s.logoText} size={18}>ANIME</GradText>
             </View>
           </View>
           <Text style={[s.dim, { marginTop: 12 }]}>Streaming anime sub Indo, gratis dan update tiap hari.</Text>
@@ -1793,8 +1793,8 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
 function AmbientGlow() {
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, pointerEvents: 'none' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <LinearGradient colors={['rgba(124,58,237,0.12)', 'transparent']} start={{ x: 1, y: 0 }} end={{ x: 0.3, y: 0.5 }} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={['rgba(244,63,94,0.06)', 'transparent']} start={{ x: 0, y: 0.3 }} end={{ x: 0.5, y: 0.7 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={['rgba(2,132,199,0.12)', 'transparent']} start={{ x: 1, y: 0 }} end={{ x: 0.3, y: 0.5 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={['rgba(34,211,238,0.06)', 'transparent']} start={{ x: 0, y: 0.3 }} end={{ x: 0.5, y: 0.7 }} style={StyleSheet.absoluteFill} />
     </View>
   )
 }
@@ -1832,9 +1832,9 @@ function Shimmer({ style, children, delay = 0 }: ShimmerProps) {
   return <Animated.View style={[style, { opacity: o }]}>{children}</Animated.View>
 }
 
-/* Text gradien (pengganti background-clip: text) — logo NIME, angka stats, rank.
+/* Text gradien (pengganti background-clip: text) — logo ANIME, angka stats, rank.
    Baseline SvgText = 0.97em di box 1.2em (≈ web line box: baseline ~0.97em, descender 0.23em).
-   Callers yang menyandingkan GradText dgn Text asli (logo INDO+NIME) harus align bottom
+   Callers yang menyandingkan GradText dgn Text asli (logo VART+ANIME) harus align bottom
    (flex-end) — RN tidak bisa baseline-align View. Ponytail: lebar dihitung heuristik
    (chars × size × 0.62); kalau butuh tepat, callers bisa kasih prop `width`. */
 let _gid = 0

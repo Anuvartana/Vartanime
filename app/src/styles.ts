@@ -31,7 +31,7 @@ export const s = StyleSheet.create({
   logoMark: {
     width: 34, height: 34, borderRadius: 10,
     alignItems: 'center', justifyContent: 'center',
-    boxShadow: '0 4px 18px rgba(124,58,237,0.45)',
+    boxShadow: '0 4px 18px rgba(2,132,199,0.45)',
     elevation: 6,
   },
   logoText: { fontFamily: F.head, fontSize: 18, letterSpacing: 0.5, color: C.fg },
@@ -79,7 +79,7 @@ export const s = StyleSheet.create({
   heroChip: {
     flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8,
     paddingVertical: 6, paddingHorizontal: 14, borderRadius: 999,
-    backgroundColor: 'rgba(124,58,237,0.14)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.3)',
+    backgroundColor: 'rgba(2,132,199,0.14)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.3)',
   },
   heroChipDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.green, boxShadow: '0 0 8px rgba(34,197,94,1)' },
   heroChipText: { fontFamily: F.bodySemibold, fontSize: 12, letterSpacing: 1, textTransform: 'uppercase', color: C.primary2 },
@@ -89,7 +89,7 @@ export const s = StyleSheet.create({
   heroCover: {
     width: 140, aspectRatio: 2 / 3, borderRadius: 14,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
-    boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(167,139,250,0.22)',
+    boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(56,189,248,0.22)',
     elevation: 12,
   },
   heroSegs: { position: 'absolute', bottom: 20, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
@@ -101,7 +101,7 @@ export const s = StyleSheet.create({
     position: 'absolute', top: '50%', marginTop: -22, zIndex: 5,
     width: 44, height: 44, borderRadius: 22,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(15,15,35,0.5)', borderWidth: 1, borderColor: C.border,
+    backgroundColor: 'rgba(6,38,53,0.5)', borderWidth: 1, borderColor: C.border,
   },
   heroArrowText: { fontFamily: F.body, fontSize: 22, color: C.fg },
   heroArrowLeft: { left: 16 },
@@ -135,7 +135,7 @@ export const s = StyleSheet.create({
   sectionIcon: {
     width: 34, height: 34, borderRadius: 10,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(124,58,237,0.14)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    backgroundColor: 'rgba(2,132,199,0.14)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)',
   },
 
   // ── Chips ─────────────────────────────────────────────
@@ -155,7 +155,7 @@ export const s = StyleSheet.create({
   epBadge: {
     position: 'absolute', top: 8, right: 8, zIndex: 2,
     paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, overflow: 'hidden',
-    boxShadow: '0 4px 14px rgba(244,63,94,0.5)',
+    boxShadow: '0 4px 14px rgba(34,211,238,0.5)',
   },
   epBadgeText: { fontFamily: F.headBold, fontSize: 11, letterSpacing: 0.5, color: C.white },
   cardBody: { paddingHorizontal: 4, paddingTop: 10 },
@@ -185,7 +185,7 @@ export const s = StyleSheet.create({
   popPlay: {
     position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(15,15,35,0.4)', borderRadius: R.sm,
+    backgroundColor: 'rgba(6,38,53,0.4)', borderRadius: R.sm,
     // web: opacity 0 sampai hover — mobile tak ada hover, jadi sengaja disembunyikan
     opacity: 0,
   },
@@ -219,7 +219,7 @@ export const s = StyleSheet.create({
   detailMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
   pill: {
     paddingVertical: 5, paddingHorizontal: 14, borderRadius: 999,
-    backgroundColor: 'rgba(124,58,237,0.12)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    backgroundColor: 'rgba(2,132,199,0.12)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)',
   },
   pillText: { fontFamily: F.bodyMed, fontSize: 12, color: C.primary2 },
   detailActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -239,7 +239,7 @@ export const s = StyleSheet.create({
   epGo: { marginLeft: 4 },
 
   // ── Modal ─────────────────────────────────────────────
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(15,15,35,0.7)', justifyContent: 'center', padding: 20 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(6,38,53,0.7)', justifyContent: 'center', padding: 20 },
   modalCard: {
     maxHeight: '80%', padding: 20,
     width: '100%', maxWidth: 520, alignSelf: 'center',
@@ -265,10 +265,10 @@ export const s = StyleSheet.create({
     borderWidth: 1, borderColor: C.border, borderRadius: 10,
   },
   rselectText: { flex: 1, fontFamily: F.bodySemibold, fontSize: 13, color: C.fg },
-  rselectBackdrop: { flex: 1, backgroundColor: 'rgba(15,15,35,0.5)', justifyContent: 'center', padding: 24 },
+  rselectBackdrop: { flex: 1, backgroundColor: 'rgba(6,38,53,0.5)', justifyContent: 'center', padding: 24 },
   rselectSheet: { backgroundColor: C.bg2, borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 6, overflow: 'hidden', width: '100%', maxWidth: 420, alignSelf: 'center' },
   rselectItem: { paddingVertical: 12, paddingHorizontal: 12, borderRadius: 8 },
-  rselectItemOn: { backgroundColor: 'rgba(124,58,237,0.16)' },
+  rselectItemOn: { backgroundColor: 'rgba(2,132,199,0.16)' },
   rselectItemText: { fontFamily: F.bodyMed, fontSize: 13, color: C.fgDim },
   rselectItemOnText: { fontFamily: F.headBold, fontSize: 13, color: C.primary2 },
   optBtns: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
@@ -300,7 +300,7 @@ export const s = StyleSheet.create({
     elevation: 8,
   },
   toastText: { flex: 1, fontFamily: F.body, fontSize: 14, color: C.fg },
-  errorToast: { borderColor: 'rgba(244,63,94,0.5)' },
+  errorToast: { borderColor: 'rgba(251,113,133,0.5)' },
   spinner: {
     width: 16, height: 16, borderRadius: 8,
     borderWidth: 2, borderColor: C.card2, borderTopColor: C.primary2,
@@ -318,12 +318,12 @@ export const s = StyleSheet.create({
   continueBar: { marginTop: 8 },
   epDoneBadge: { color: C.accent },
   dim: { fontFamily: F.body, fontSize: 12, color: C.muted },
-  badText: { fontFamily: F.body, fontSize: 12, color: C.accent },
+  badText: { fontFamily: F.body, fontSize: 12, color: C.danger },
 
   // ── Misc text ─────────────────────────────────────────
   hint: { fontFamily: F.body, fontSize: 14, color: C.fgDim },
   hintCenter: { textAlign: 'center', paddingVertical: 40 },
-  hintCenterBad: { color: C.accent },
+  hintCenterBad: { color: C.danger },
 
   // ── Buttons ───────────────────────────────────────────
   btn: {
@@ -332,11 +332,11 @@ export const s = StyleSheet.create({
   },
   btnSmall: { height: 38, paddingHorizontal: 16 },
   btnTextSmall: { fontFamily: F.bodySemibold, fontSize: 13 },
-  btnPrimary: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(124,58,237,0.45)', elevation: 6 },
+  btnPrimary: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(2,132,199,0.45)', elevation: 6 },
   btnPrimaryText: { fontFamily: F.bodySemibold, fontSize: 14, color: C.white },
   btnGhost: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: C.border },
   btnGhostText: { fontFamily: F.bodySemibold, fontSize: 14, color: C.fg },
-  btnPlay: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(244,63,94,0.4)', elevation: 6 },
+  btnPlay: { overflow: 'hidden', boxShadow: '0 6px 24px rgba(34,211,238,0.4)', elevation: 6 },
   btnPlayText: { fontFamily: F.bodySemibold, fontSize: 13, color: C.white },
   btnDisabled: { opacity: 0.5 },
 

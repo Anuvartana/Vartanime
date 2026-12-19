@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0F0F23",
+    "backgroundColor": "#062635",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
@@ -18,7 +18,7 @@
     "android": {
       "package": "com.vartanime.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0F0F23",
+        "backgroundColor": "#062635",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -44,7 +44,7 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0F0F23"
+          "backgroundColor": "#062635"
         }
       ]
     ]
