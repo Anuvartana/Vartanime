@@ -85,6 +85,7 @@ function AppInner() {
   })
   const [top, setTop] = useState<Item[]>([])
   const [hero, setHero] = useState<Item[]>([])
+  const [continueItems, setContinueItems] = useState<import('./src/api').ContinueItem[]>([])
   const [seasonal, setSeasonal] = useState<Item[]>([])
   const [latest, setLatest] = useState<Item[] | null>(null)
   const [genres, setGenres] = useState<string[]>(['Semua'])
@@ -117,6 +118,14 @@ function AppInner() {
     api.discover('genres').then(r => alive && setGenres(['Semua', ...(r.genres ?? [])])).catch(() => {})
     return () => { alive = false }
   }, [])
+
+  // Rail "Lanjutkan Nonton": refetch tiap balik ke home (habis nonton, posisi
+  // di backend udah terbaru). View 'home' biasanya udah ke-mount dari awal,
+  // jadi effect ini jalan juga pas pertama kali dibuka.
+  useEffect(() => {
+    if (view !== 'home') return
+    api.continueWatching().then(r => setContinueItems(r.items ?? [])).catch(() => {})
+  }, [view])
 
   useEffect(() => {
     const t = setInterval(() => api.jobs().then(r => setJobs(r.jobs)).catch(() => {}), 1500)
@@ -234,6 +243,30 @@ function AppInner() {
 
   const pickCandidate = (prov: string, url: string) => openDetail(null, prov, url).catch(() => {})
 
+  // Klik kartu "Lanjutkan Nonton": buka detail anime dari provider-nya,
+  // lalu langsung putar episode terakhir yang ditonton (resume seek
+  // dikerjain VideoCore). Kalau index episodenya udah nggak valid di list
+  // provider (slug berubah dsb), buka detail aja — badge yang nunjukin.
+  const pickContinue = async (it: import('./src/api').ContinueItem) => {
+    setBusy('Melanjutkan...')
+    try {
+      const item: Item = {
+        title: it.title, url: it.series_url,
+        image: it.image, image_full: it.image,
+        ...(it as unknown as { anilist_id?: string }).anilist_id ? { id: (it as unknown as { anilist_id?: string }).anilist_id } : {},
+      }
+      const w = await probeOpen(it.provider, it.series_url)
+      if (!w) { setError('Sumber tidak tersedia. Coba lagi nanti.'); return }
+      openAnime(item, w)
+      if (it.ep_index >= 0 && it.ep_index < w.episodes.length) {
+        // playEp baca state `anime` — set dulu, jalanin di tick berikutnya
+        // biar state ke-commit sebelum playEp jalan.
+        setTimeout(() => { playEpRef.current(it.ep_index) }, 0)
+      }
+    } catch (err) { setError(eMsg(err)) }
+    finally { setBusy('') }
+  }
+
   // Rakit konteks history buat episode yang lagi diputar — identitasnya
   // series_url+ep_url provider (stabil lintas jalur buka anime).
   const mkProgressCtx = (epIdx: number): ProgressCtx | null => {
@@ -287,6 +320,13 @@ function AppInner() {
     } catch (err) { setStreamError(eMsg(err)) }
   }
 
+  // Ref ke playEp terbaru — pickContinue manggilnya lewat tick berikutnya
+  // setelah state `anime` ke-commit. Diisi ulang tiap render (setelah playEp
+  // dideklarasikan, jadi nggak kena TDZ). pickContinue cuma jalan pas user
+  // klik, jauh setelah render pertama, jadi ref ini selalu keisi.
+  const playEpRef = useRef(playEp)
+  playEpRef.current = playEp
+
   const handleDownload = (opt: DownloadOpt, ep: Ep) => {
     const base = (anime?.info.title || (anime?.item && anime.item.title) || '').replace(/\s+Subtitle Indonesia.*$/i, '')
     api.download(opt.url, `${base} — ${ep.title}`, opt.label).catch(err => setError(eMsg(err)))
@@ -310,6 +350,7 @@ function AppInner() {
                   showsVerticalScrollIndicator={false}>
         {view === 'home' && (
           <HomeView top={top} hero={hero} seasonal={seasonal} latest={latest}
+                    continueItems={continueItems} onContinuePick={pickContinue}
                     genres={genres} genre={genre} onGenrePick={pickGenre}
                     genreItems={genreItems} genreLoading={genreLoading}
                     results={results} searching={searching} query={query}
@@ -458,11 +499,21 @@ function SearchBox({ query, setQuery, onSubmit, style }: SearchBoxProps) {
 
 /* ── Home ───────────────────────────────────────────────── */
 
+// Format detik -> "12:34" (atau "1:02:03" buat video panjang).
+const fmtClock = (sec: number) => {
+  const t = Math.max(0, Math.floor(sec || 0))
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = t % 60
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m)
+  return h > 0 ? `${h}:${mm}:${String(s2).padStart(2, '0')}` : `${mm}:${String(s2).padStart(2, '0')}`
+}
+
 interface HomeViewProps {
   top: Item[]
   hero: Item[]
   seasonal: Item[]
   latest: Item[] | null
+  continueItems: import('./src/api').ContinueItem[]
+  onContinuePick: (it: import('./src/api').ContinueItem) => void
   genres: string[]
   genre: string
   onGenrePick: (g: string) => void
@@ -476,7 +527,7 @@ interface HomeViewProps {
   onOpenList: () => void
 }
 
-function HomeView({ top, hero, seasonal, latest, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, onPick, scrollRef, onOpenList }: HomeViewProps) {
+function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, onPick, scrollRef, onOpenList }: HomeViewProps) {
   const { desktop, width } = useBrk()
   // grid web: base auto-fill minmax(160px,1fr) gap 18; ≤480px: minmax(120px,1fr) gap 12
   // container dibatasi wrap max-width 1200 (web .wrap)
@@ -539,7 +590,25 @@ function HomeView({ top, hero, seasonal, latest, genres, genre, onGenrePick, gen
           <StatCard style={{ flex: 1, minWidth: width <= 480 ? '100%' : 140 }} value="24/7" label="Update episode" />
         </View>
 
-        <View onLayout={e => { sectionY.latest = e.nativeEvent.layout.y }}>
+        {continueItems.length > 0 && (
+          <View style={{ marginTop: 40 }}>
+            <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />}>
+              {continueItems.map(c => (
+                <Card
+                  key={c.series_id}
+                  item={{ title: c.title, image: c.image, image_full: c.image, url: c.series_url }}
+                  style={s.railCard}
+                  sub={`${c.ep_title} · ${fmtClock(c.position_sec)}`}
+                  meta={c.duration_sec > 0 ? `Sisa ${fmtClock(Math.max(0, c.duration_sec - c.position_sec))}` : ''}
+                  progress={{ position: c.position_sec, duration: c.duration_sec }}
+                  onPick={() => onContinuePick(c)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        <View style={{ marginTop: 56 }} onLayout={e => { sectionY.latest = e.nativeEvent.layout.y }}>
           <Rail title="Rilis Terbaru" icon={<Ic.clock color={C.primary2} />}
                 toolbar={genres.length > 1
                   ? <GenreChips genres={genres} active={genre} onPick={onGenrePick} />
@@ -993,9 +1062,10 @@ interface CardProps {
   i?: number
   onPick: (item: Item) => void
   style?: StyleProp<ViewStyle>
+  progress?: { position: number; duration: number }
 }
 
-function Card({ item, badge, sub, meta, i, onPick, style }: CardProps) {
+function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps) {
   const [hovered, setHovered] = useState(false)
   return (
     <Pressable style={({ pressed }) => [s.card, style, Platform.OS === 'web' && { transition: 'transform 0.2s ease' }, (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
@@ -1014,6 +1084,12 @@ function Card({ item, badge, sub, meta, i, onPick, style }: CardProps) {
         <Text style={s.cardTitle} numberOfLines={2}>{item.title}</Text>
         {sub ? <Text style={s.cardSub}>{sub}</Text> : null}
         {meta ? <Text style={s.cardMeta}>{meta}</Text> : null}
+        {progress && progress.duration > 0 && (
+          <View style={[s.bar, s.continueBar]}>
+            <LinearGradient colors={[C.primary, C.accent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                            style={[s.barFill, { width: `${Math.min(100, Math.max(0, (progress.position / progress.duration) * 100))}%` as `${number}%` }]} />
+          </View>
+        )}
       </View>
     </Pressable>
   )
@@ -1203,6 +1279,17 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
   const item = anime.item || ({} as Item)
   const { info, episodes, provider } = anime
   const title = info.title || item.title || ''
+  // Badge riwayat: ep_index -> progress tersimpan (null = belum pernah).
+  const [epProg, setEpProg] = useState<Map<number, import('./src/api').EpisodeProgress>>(new Map())
+  useEffect(() => {
+    let alive = true
+    api.historyDetailByKey(provider, anime.url)
+      .then(r => {
+        if (!alive) return
+        setEpProg(new Map(r.episodes.map(e => [e.ep_index, e])))
+      }).catch(() => {})
+    return () => { alive = false }
+  }, [provider, anime.url])
 
   const pick = async (ep: Ep, idx: number) => {
     setPickedEpIdx(idx)
@@ -1271,13 +1358,20 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
       <SectionTitle>Episode</SectionTitle>
       {/* eps: auto-fill grid (flex-wrap, min 260px) — semua ukuran layar */}
       <View style={s.eps}>
-        {episodes.map((ep, i) => (
-          <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => pick(ep, i)}>
-            <Text style={s.epNum}>{String(i + 1).padStart(2, '0')}</Text>
-            <Text style={s.epTitle} numberOfLines={1}>{ep.title}</Text>
-            <Ic.play color={C.muted} size={16} />
-          </Pressable>
-        ))}
+        {episodes.map((ep, i) => {
+          const pr = epProg.get(i)
+          return (
+            <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => pick(ep, i)}>
+              <Text style={s.epNum}>{String(i + 1).padStart(2, '0')}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.epTitle} numberOfLines={1}>{ep.title}</Text>
+                {pr && pr.status === 'completed' && <Text style={[s.dim, s.epDoneBadge]}>✓ Selesai</Text>}
+                {pr && pr.status === 'watching' && <Text style={s.dim}>Terakhir di {fmtClock(pr.position_sec)}</Text>}
+              </View>
+              <Ic.play color={C.muted} size={16} />
+            </Pressable>
+          )
+        })}
       </View>
 
       {err && <Text style={[s.hint, s.hintCenter, s.hintCenterBad, { textAlign: 'center' }]}>{err}</Text>}

@@ -315,6 +315,8 @@ export const s = StyleSheet.create({
   jobTitle: { fontFamily: F.bodyMed, fontSize: 13, color: C.fg, marginBottom: 8 },
   bar: { height: 6, borderRadius: 3, backgroundColor: C.bg, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: 3 },
+  continueBar: { marginTop: 8 },
+  epDoneBadge: { color: C.accent },
   dim: { fontFamily: F.body, fontSize: 12, color: C.muted },
   badText: { fontFamily: F.body, fontSize: 12, color: C.accent },
 
