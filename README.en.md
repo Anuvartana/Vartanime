@@ -1,12 +1,12 @@
 <div align="center">
-  <h1>📺 Indonime</h1>
+  <h1>📺 Vartanime</h1>
   <p><em>A minimalist terminal-based anime streamer with Indonesian subtitles.</em></p>
   
   <p>
     <img src="https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/platform-windows-lightgrey?logo=windows" alt="Platform Windows">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT">
-    <img src="https://img.shields.io/github/v/release/salsabytes/indonime?logo=github" alt="Latest Release">
+    <img src="https://img.shields.io/github/v/release/salsabytes/vartanime?logo=github" alt="Latest Release">
   </p>
 
   <p>
@@ -19,11 +19,11 @@
 
 ---
 
-## ✨ Why Indonime?
+## ✨ Why Vartanime?
 
-| The browser hassle | ✅ Indonime way |
+| The browser hassle | ✅ Vartanime way |
 |---|---|
-| Open browser, search sites, dodge ads, find episodes | `indonime search one piece` — plays immediately |
+| Open browser, search sites, dodge ads, find episodes | `vartanime search one piece` — plays immediately |
 | Download video, open player, delete files | Stream directly via **mpv**, auto-cleanup |
 | Mega/PixelDrain decryption headache | Handled automatically — just watch |
 | Need 5GB Visual C++ build tools | **Pure Python** — no compilation needed |
@@ -31,21 +31,21 @@
 ## 🎬 Preview
 
 <div align="center">
-  <img src="https://github.com/user-attachments/assets/e86c9815-cc39-47a4-b796-b9ab048c7410" alt="Indonime TUI Demo" width="75%" style="border-radius: 10px;"/>
+  <img src="https://github.com/user-attachments/assets/e86c9815-cc39-47a4-b796-b9ab048c7410" alt="Vartanime TUI Demo" width="75%" style="border-radius: 10px;"/>
 </div>
 
 ## 🚀 Getting Started
 
 ### 🔹 Portable (easiest)
-1. Download `Indonime.exe` from [Releases](https://github.com/salsabytes/indonime/releases)
+1. Download `Vartanime.exe` from [Releases](https://github.com/salsabytes/vartanime/releases)
 2. Extract and run — **mpv installs automatically** if missing
 
 ### 🔹 Via pip
 ```bash
-pip install indonime
-indonime                          # TUI mode
-indonime search one piece         # direct search
-indonime search one piece -p anoboy
+pip install vartanime
+vartanime                          # TUI mode
+vartanime search one piece         # direct search
+vartanime search one piece -p anoboy
 ```
 
 ---
@@ -61,8 +61,8 @@ indonime search one piece -p anoboy
 
 ```bash
 # 1. Clone
-git clone https://github.com/salsabytes/indonime
-cd indonime
+git clone https://github.com/salsabytes/vartanime
+cd vartanime
 
 # 2. Install dependencies
 pip install -e .
@@ -79,10 +79,10 @@ That's it. No C++ compilation. No Visual Studio. No headaches.
 python main.py                           # Interactive TUI
 python main.py search one piece          # Direct search + play
 python main.py search one piece -p anoboy  # Switch provider
-python -m indonime                       # Same, via module
+python -m vartanime                       # Same, via module
 ```
 
-> **Tip:** `pip install -e .` registers the `indonime` command globally.
+> **Tip:** `pip install -e .` registers the `vartanime` command globally.
 
 ## 📡 Providers
 
@@ -109,14 +109,14 @@ Mega decryption uses **pure Python** AES-128 CTR — no C++ extensions required.
 
 > [Dokumentasi Bahasa Indonesia tersedia di sini.](README.md)
 
-Indonime adalah tools ringan buat nonton anime sub Indo dari terminal. Scraping provider lokal, decrypt link (Mega, PixelDrain), putar lewat **mpv**, dan **nggak perlu compile C++** sama sekali.
+Vartanime adalah tools ringan buat nonton anime sub Indo dari terminal. Scraping provider lokal, decrypt link (Mega, PixelDrain), putar lewat **mpv**, dan **nggak perlu compile C++** sama sekali.
 
 ---
 
 <div align="center">
   <p>Made with ❤️ for Indonesian anime fans.</p>
   <p>
-    <a href="https://github.com/salsabytes/indonime/issues">Report an issue</a> •
-    <a href="https://github.com/salsabytes/indonime/discussions">Discussions</a>
+    <a href="https://github.com/salsabytes/vartanime/issues">Report an issue</a> •
+    <a href="https://github.com/salsabytes/vartanime/discussions">Discussions</a>
   </p>
 </div>

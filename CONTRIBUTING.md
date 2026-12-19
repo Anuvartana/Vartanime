@@ -1,6 +1,6 @@
-# Kontribusi ke Indonime
+# Kontribusi ke Vartanime
 
-Hai, makasih udah mau berkontribusi ke **Indonime**! 🎉
+Hai, makasih udah mau berkontribusi ke **Vartanime**! 🎉
 
 Kami sangat menghargai bantuan kamu, baik itu lapor bug, saran fitur, atau langsung bantu ngoding. Dokumen ini bakal ngebantu kamu tahu gimana caranya berkontribusi dengan lancar.
 
@@ -29,7 +29,7 @@ Project ini mengikuti [Contributor Covenant Code of Conduct](https://www.contrib
 
 ## Cara Laporkan Bug
 
-Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/indonime/issues).
+Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/vartanime/issues).
 
 **Informasi yang perlu disertakan:**
 
@@ -41,7 +41,7 @@ Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/indonim
 6. **Environment:**
    - OS dan versi (contoh: Windows 10/11)
    - Python versi berapa (`python --version`)
-   - Versi Indonime (`pip show indonime` atau `git log --oneline -1`)
+   - Versi Vartanime (`pip show vartanime` atau `git log --oneline -1`)
    - Player yang dipakai (mpv versi?)
 
 **Contoh template issue:**
@@ -51,7 +51,7 @@ Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/indonim
 [ceritakan bugnya]
 
 ### Langkah Reproduksi
-1. Jalankan `indonime search ...`
+1. Jalankan `vartanime search ...`
 2. Pilih episode ...
 3. ...
 
@@ -67,14 +67,14 @@ Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/indonim
 ### Environment
 - OS: Windows 11
 - Python: 3.11.5
-- Indonime: v1.2.0
+- Vartanime: v1.2.0
 ```
 
 ---
 
 ## Cara Ajukan Fitur
 
-Punya ide keren? Buka [Discussions](https://github.com/salsabytes/indonime/discussions) dulu — diskusikan sebelum bikin PR biar nggak sia-sia.
+Punya ide keren? Buka [Discussions](https://github.com/salsabytes/vartanime/discussions) dulu — diskusikan sebelum bikin PR biar nggak sia-sia.
 
 **Fitur yang bakal dipertimbangkan:**
 - Provider baru (scraper untuk situs streaming lain)
@@ -102,8 +102,8 @@ Punya ide keren? Buka [Discussions](https://github.com/salsabytes/indonime/discu
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/salsabytes/indonime
-cd indonime
+git clone https://github.com/salsabytes/vartanime
+cd vartanime
 
 # 2. (Rekomendasi) Buat virtual environment
 python -m venv venv
@@ -118,14 +118,14 @@ pip install -e .
 # 5. Jalankan
 python main.py
 # atau
-indonime
+vartanime
 ```
 
 ### Verifikasi
 
 ```bash
 # Cek apakah semua modul bisa di-import
-python -c "import indonime; import ext; import plugins; print('OK')"
+python -c "import vartanime; import ext; import plugins; print('OK')"
 
 # Cek CLI works
 python main.py search one piece
@@ -136,10 +136,10 @@ python main.py search one piece
 ## Struktur Project
 
 ```
-indonime/
-├── indonime/              # Package utama
+vartanime/
+├── vartanime/              # Package utama
 │   ├── __init__.py        # Entry point, main() function
-│   ├── __main__.py        # `python -m indonime`
+│   ├── __main__.py        # `python -m vartanime`
 │   ├── ui.py              # TUI — tuiko (menu, prompt)
 │   ├── player.py          # Player — streaming via mpv
 │   ├── _mpv_install.py    # Auto-install mpv
@@ -150,7 +150,7 @@ indonime/
 │   └── __init__.py
 ├── main.py                # CLI entry point (developer shortcut)
 ├── pyproject.toml         # Build system config
-├── build_exe.py           # Build Indonime.exe (PyInstaller)
+├── build_exe.py           # Build Vartanime.exe (PyInstaller)
 ├── README.md              # Dokumentasi utama (Indonesia)
 ├── README.en.md           # Dokumentasi (English)
 └── SECURITY.md            # Security policy
@@ -160,13 +160,13 @@ indonime/
 
 | Modul | Fungsi |
 |---|---|
-| `indonime/__init__.py` | Entry point `main()`, routing argumen CLI |
-| `indonime/ui.py` | TUI interaktif: search, pilih episode, pilih provider |
-| `indonime/player.py` | Handle streaming ke mpv, cleanup temp file |
-| `indonime/_mpv_install.py` | Auto-install mpv lintas platform |
-| `indonime/ext/megaNZ.py` | Download + decrypt link Mega (AES-128 CTR murni Python) |
-| `indonime/ext/pdrain.py` | Download dari PixelDrain |
-| `indonime/plugins/` | Scraper tiap provider (Otakudesu, Anoboy, dll) |
+| `vartanime/__init__.py` | Entry point `main()`, routing argumen CLI |
+| `vartanime/ui.py` | TUI interaktif: search, pilih episode, pilih provider |
+| `vartanime/player.py` | Handle streaming ke mpv, cleanup temp file |
+| `vartanime/_mpv_install.py` | Auto-install mpv lintas platform |
+| `vartanime/ext/megaNZ.py` | Download + decrypt link Mega (AES-128 CTR murni Python) |
+| `vartanime/ext/pdrain.py` | Download dari PixelDrain |
+| `vartanime/plugins/` | Scraper tiap provider (Otakudesu, Anoboy, dll) |
 
 ---
 
@@ -291,7 +291,7 @@ mpv_path yang mengandung spasi sekarang di-quote.
 
 ## Testing
 
-Saat ini Indonime belum punya test suite otomatis. Tapi kamu tetap diminta untuk:
+Saat ini Vartanime belum punya test suite otomatis. Tapi kamu tetap diminta untuk:
 
 - **Test manual** — jalankan fitur yang kamu ubah
 - **Coba edge cases** — search kosong, network error, link rusak
@@ -349,7 +349,7 @@ python -c "from plugins import otakudesu; print(otakudesu.search('one piece'))"
 python build.py
 ```
 
-Hasilnya ada di `dist/Indonime.exe`. Proses build pake PyInstaller (lihat `build_exe.py`).
+Hasilnya ada di `dist/Vartanime.exe`. Proses build pake PyInstaller (lihat `build_exe.py`).
 
 ### Rilis
 
@@ -362,8 +362,8 @@ Hasilnya ada di `dist/Indonime.exe`. Proses build pake PyInstaller (lihat `build
 
 ## Akhir Kata
 
-Makasih udah baca sampai sini! Setiap kontribusi — dari lapor typo sampe nambah provider baru — sangat berarti buat Indonime. 🐍✨
+Makasih udah baca sampai sini! Setiap kontribusi — dari lapor typo sampe nambah provider baru — sangat berarti buat Vartanime. 🐍✨
 
-Kalau ada pertanyaan, jangan ragu buat buka [Discussions](https://github.com/salsabytes/indonime/discussions) atau kontak langsung maintainer.
+Kalau ada pertanyaan, jangan ragu buat buka [Discussions](https://github.com/salsabytes/vartanime/discussions) atau kontak langsung maintainer.
 
 **Happy coding!** 🎉

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Build Indonime.exe with PyInstaller --onefile.
+# Build Vartanime.exe with PyInstaller --onefile.
 #
 # Usage:
 #   pip install pyinstaller
@@ -27,7 +27,7 @@ for d in ['dist', 'build']:
 # Wrap app/assets/icon.png in an ICO container (Vista+ renders PNG-compressed
 # icon entries). Stdlib only — no Pillow needed.
 ICON_PNG = Path("app/assets/icon.png")
-ICO = Path("build/Indonime.ico")
+ICO = Path("build/Vartanime.ico")
 if ICON_PNG.exists():
   png = ICON_PNG.read_bytes()
   ICO.parent.mkdir(exist_ok=True)
@@ -42,7 +42,7 @@ PYINSTALLER_ARGS = [
   "--clean",
   "--onefile",
   "--noconsole",
-  "--name", "Indonime",
+  "--name", "Vartanime",
 ]
 if ICO.exists():
   PYINSTALLER_ARGS += ["--icon", str(ICO)]
@@ -51,22 +51,22 @@ if VERSION_FILE.exists():
 PYINSTALLER_ARGS += [
   # dynamic imports — PyInstaller can't auto-detect these
   "--hidden-import", "cryptography",  # try/except import
-  "--hidden-import", "indonime.plugins.otakudesu",
-  "--hidden-import", "indonime.plugins.anoboy",
-  "--hidden-import", "indonime.ext.pdrain",
-  "--hidden-import", "indonime.ext.megaNZ",
-  "--hidden-import", "indonime.server",
-  "--hidden-import", "indonime.app",
+  "--hidden-import", "vartanime.plugins.otakudesu",
+  "--hidden-import", "vartanime.plugins.anoboy",
+  "--hidden-import", "vartanime.ext.pdrain",
+  "--hidden-import", "vartanime.ext.megaNZ",
+  "--hidden-import", "vartanime.server",
+  "--hidden-import", "vartanime.app",
   "--hidden-import", "webview.platforms.edgechromium",
-  # RN web build (react-native-web; static files diserve indonime.server)
+  # RN web build (react-native-web; static files diserve vartanime.server)
   "--add-data", f"{UI_DIST};app/dist",
-  "indonime/app.py"
+  "vartanime/app.py"
 ]
 
 if __name__ == "__main__":
-  print("⚙ Building Indonime.exe with PyInstaller...")
+  print("⚙ Building Vartanime.exe with PyInstaller...")
   subprocess.run(PYINSTALLER_ARGS, check=True)
-  exe = Path("dist/Indonime.exe")
+  exe = Path("dist/Vartanime.exe")
   if exe.exists():
     size_mb = exe.stat().st_size / 1_000_000
     print(f"\n✅ {exe} ({size_mb:.1f} MB)")

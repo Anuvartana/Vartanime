@@ -1,5 +1,5 @@
 // Client API — mirror ui/src/api.js, tapi base URL absolut (RN gak punya proxy Vite).
-// Backend: indonime/server.py via indonime/app.py --dev (port 8756, bind 127.0.0.1).
+// Backend: vartanime/server.py via vartanime/app.py --dev (port 8756, bind 127.0.0.1).
 //   - Emulator Android: 10.0.2.2 = loopback host → otomatis.
 //   - Device fisik/Expo Go di HP: set EXPO_PUBLIC_API_URL=http://<IP-LAN-host>:8756
 //     (dan server harus bind 0.0.0.0 dulu supaya kebuka dari HP).
@@ -75,7 +75,7 @@ export async function resolveBase(): Promise<string> {
   try {
     const r = await fetch(`${origin}/api/jobs`)
     if (r.ok && (r.headers.get('content-type') || '').includes('json')) { _webBase = ''; return '' }
-    throw new Error('bukan backend indonime')
+    throw new Error('bukan backend vartanime')
   } catch {
     _webBase = 'http://127.0.0.1:8756'
     return _webBase

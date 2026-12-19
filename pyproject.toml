@@ -3,7 +3,7 @@ requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "indonime"
+name = "vartanime"
 version = "2.0.1"
 description = "Subtitle Indonesia Anime Searcher - TUI application"
 readme = "README.md"
@@ -18,10 +18,10 @@ dependencies = [
 ]
 
 [project.scripts]
-indonime = "indonime:main"
+vartanime = "vartanime:main"
 
 [project.urls]
-Source = "https://github.com/salsabytes/indonime"
+Source = "https://github.com/salsabytes/vartanime"
 
 [tool.setuptools.packages.find]
-include = ["indonime", "indonime.*"]
+include = ["vartanime", "vartanime.*"]

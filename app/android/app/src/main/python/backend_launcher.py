@@ -1,4 +1,4 @@
-# Backend launcher for Android: runs the indonime API server inside the app
+# Backend launcher for Android: runs the vartanime API server inside the app
 # (Chaquopy). Native RN UI talks to http://127.0.0.1:8756 (same process).
 import os
 
@@ -8,5 +8,5 @@ def start(home):
     os.environ.setdefault('HOME', home)
     os.environ.setdefault('TMPDIR', home)
 
-    from indonime.server import start_server
+    from vartanime.server import start_server
     start_server(port=8756, static_dir=None)  # daemon thread, returns immediately

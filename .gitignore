@@ -8,8 +8,8 @@ build/
 *.egg
 
 # Build output
-Indonime_dist/
-Indonime_v*.zip
+Vartanime_dist/
+Vartanime_v*.zip
 out/
 
 # PyInstaller
@@ -34,7 +34,7 @@ venv
 
 # React UI
 node_modules/
-indonime/ui/dist/
+vartanime/ui/dist/
 
 AGENTS.md
 

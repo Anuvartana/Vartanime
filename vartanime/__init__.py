@@ -87,7 +87,7 @@ def _compatible_servers(dl_links):
 
 
 # History
-_HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".indonime", "history.json")
+_HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".vartanime", "history.json")
 _HISTORY = None
 
 def _load_history():
@@ -711,7 +711,7 @@ def _tui_loop():
   available_providers = [m.name for m in pkgutil.iter_modules(plugins.__path__) if not m.name.startswith('_')]
   while True:
     if p_name != _last_plugin_name:
-      _plugin = importlib.import_module(f'indonime.plugins.{p_name}')
+      _plugin = importlib.import_module(f'vartanime.plugins.{p_name}')
       _last_plugin_name = p_name
     hit = _search_and_select(_plugin, None, shortcuts=_SHORTCUTS)
     if isinstance(hit, str):
@@ -734,12 +734,12 @@ def _tui_loop():
       break
   print_banner()
   make_footer()
-  print_success("Thanks for using Indonime! ~ Sayonara ~")
+  print_success("Thanks for using Vartanime! ~ Sayonara ~")
 
 def _one_shot_mode(query, provider, mode):
   print_banner()
   try:
-    plugin = importlib.import_module(f'indonime.plugins.{provider}')
+    plugin = importlib.import_module(f'vartanime.plugins.{provider}')
   except Exception as e:
     print_error(f"Plugin error: {e}")
     prompt("↩  [enter] to continue")
@@ -755,7 +755,7 @@ def _one_shot_mode(query, provider, mode):
     player.current_mpv_process.wait()
 
 def main():
-  parser = argparse.ArgumentParser(description='Indonime — Subtitle Indonesia Anime Searcher')
+  parser = argparse.ArgumentParser(description='Vartanime — Subtitle Indonesia Anime Searcher')
   parser.add_argument('mode', nargs='?', default='tui', help='Mode: tui (interactive, default) or search <query>')
   parser.add_argument('query', nargs='*', help='Search query')
   parser.add_argument('-d', '--download', action='store_true', help='Download instead of play (use with search mode)')

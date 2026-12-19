@@ -1,18 +1,18 @@
 <div align="center">
-  <h1>📺 Indonime</h1>
+  <h1>📺 Vartanime</h1>
   <p><em>Nonton anime sub Indo dari terminal — cepat, ringan, tanpa browser.</em></p>
 
   <p>
     <img src="https://img.shields.io/badge/python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
     <img src="https://img.shields.io/badge/platform-windows-lightgrey?style=flat-square&logo=windows&logoColor=white" alt="Platform Windows">
     <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License MIT">
-    <a href="https://www.codefactor.io/repository/github/salsabytes/indonime/issues/main"><img src="https://www.codefactor.io/repository/github/salsabytes/indonime/badge?style=flat-square" alt="CodeFactor"></a>
-    <img src="https://img.shields.io/github/v/release/salsabytes/indonime?style=flat-square&logo=github" alt="Latest Release">
-    <img src="https://img.shields.io/github/downloads/salsabytes/indonime/total?style=flat-square&logo=github" alt="Downloads">
+    <a href="https://www.codefactor.io/repository/github/salsabytes/vartanime/issues/main"><img src="https://www.codefactor.io/repository/github/salsabytes/vartanime/badge?style=flat-square" alt="CodeFactor"></a>
+    <img src="https://img.shields.io/github/v/release/salsabytes/vartanime?style=flat-square&logo=github" alt="Latest Release">
+    <img src="https://img.shields.io/github/downloads/salsabytes/vartanime/total?style=flat-square&logo=github" alt="Downloads">
   </p>
 
   <p>
-    <a href="#-kenapa-indonime">Kenapa?</a> •
+    <a href="#-kenapa-vartanime">Kenapa?</a> •
     <a href="#-cara-pakai">Cara Pakai</a> •
     <a href="#-dari-source-contributor">Instalasi</a> •
     <a href="#-fitur">Fitur</a> •
@@ -22,11 +22,11 @@
 
   <br>
 
-  <img src="https://github.com/user-attachments/assets/e86c9815-cc39-47a4-b796-b9ab048c7410" alt="Indonime TUI Demo" width="75%" style="border-radius: 10px;"/>
+  <img src="https://github.com/user-attachments/assets/e86c9815-cc39-47a4-b796-b9ab048c7410" alt="Vartanime TUI Demo" width="75%" style="border-radius: 10px;"/>
 
   <br><br>
 
-  <a href="https://github.com/salsabytes/indonime/releases/latest">
+  <a href="https://github.com/salsabytes/vartanime/releases/latest">
     <img src="https://img.shields.io/badge/Download%20.exe-blue?style=for-the-badge&logo=windows&logoColor=white" alt="Download">
   </a>
   &nbsp;
@@ -39,11 +39,11 @@
 
 ---
 
-## ✨ Kenapa Indonime?
+## ✨ Kenapa Vartanime?
 
-| 😫 Ribet di Browser | ✅ Indonime |
+| 😫 Ribet di Browser | ✅ Vartanime |
 |---|---|
-| Buka browser, cari situs, hadapi iklan, ganti episode manual | **`indonime search one piece`** — langsung search + putar |
+| Buka browser, cari situs, hadapi iklan, ganti episode manual | **`vartanime search one piece`** — langsung search + putar |
 | Download, buka player, hapus file sampah | Stream langsung lewat **mpv**, auto-cleanup ✅ |
 | Link Mega/PixelDrain pusing sendiri | Decrypt **otomatis** — tinggal tonton 🎬 |
 | Butuh Visual C++ 5GB buat compile | **Pure Python** — nggak perlu build tools sama sekali 🐍 |
@@ -54,13 +54,13 @@
 
 ## 🚀 Cara Pakai
 
-Ada **3 cara** pake Indonime — pilih yang paling cocok buat kamu:
+Ada **3 cara** pake Vartanime — pilih yang paling cocok buat kamu:
 
 ### 🟢 Paling Gampang — Portable
 
 | Step | Aksi |
 |---|---|
-| 1️⃣ | Download [`Indonime.exe`](https://github.com/salsabytes/indonime/releases/latest) |
+| 1️⃣ | Download [`Vartanime.exe`](https://github.com/salsabytes/vartanime/releases/latest) |
 | 2️⃣ | Buka exe — backend + UI + player langsung jalan, gak perlu install apa-apa |
 | 3️⃣ | Tinggal pilih anime & nonton! 🎉 |
 
@@ -76,20 +76,20 @@ Ada **3 cara** pake Indonime — pilih yang paling cocok buat kamu:
 ### 🔵 Via Pip (Developer)
 
 ```bash
-pip install indonime
+pip install vartanime
 ```
 
 | Command | Fungsi |
 |---|---|
-| `indonime` | TUI mode — pake keyboard navigasi |
-| `indonime search <judul>` | Search + play langsung dari CLI |
-| `indonime search <judul> -p anoboy` | Ganti provider |
+| `vartanime` | TUI mode — pake keyboard navigasi |
+| `vartanime search <judul>` | Search + play langsung dari CLI |
+| `vartanime search <judul> -p anoboy` | Ganti provider |
 
 ### 🟡 Dari Source (Contributor)
 
 ```bash
-git clone https://github.com/salsabytes/indonime
-cd indonime
+git clone https://github.com/salsabytes/vartanime
+cd vartanime
 
 # Pakai uv (punya uv.lock → versi ke-kunci persis):
 uv sync
@@ -99,7 +99,7 @@ pip install -e .
 python main.py
 ```
 
-> **Tips:** `uv sync` / `pip install -e .` bikin kamu bisa panggil `indonime` dari mana aja. Ubah kode → langsung jalan, nggak perlu install ulang.
+> **Tips:** `uv sync` / `pip install -e .` bikin kamu bisa panggil `vartanime` dari mana aja. Ubah kode → langsung jalan, nggak perlu install ulang.
 
 <br>
 
@@ -162,10 +162,10 @@ python main.py
 ## 🗂️ Struktur Project
 
 ```
-indonime/
-├── 📁 indonime/              # Package utama
+vartanime/
+├── 📁 vartanime/              # Package utama
 │   ├── __init__.py          # Entry point & CLI routing
-│   ├── __main__.py          # python -m indonime
+│   ├── __main__.py          # python -m vartanime
 │   ├── ui.py                # TUI — InquirerPy + Rich
 │   ├── player.py            # Streaming via mpv
 │   ├── 📁 ext/               # Utility modules
@@ -191,8 +191,8 @@ Dibuat dengan ❤️ buat **penikmat anime sub Indo** yang capek ribet buka brow
 
 | Tautan | URL |
 |---|---|
-| 🐛 Lapor Bug | [github.com/salsabytes/indonime/issues](https://github.com/salsabytes/indonime/issues) |
-| 💬 Diskusi | [github.com/salsabytes/indonime/discussions](https://github.com/salsabytes/indonime/discussions) |
+| 🐛 Lapor Bug | [github.com/salsabytes/vartanime/issues](https://github.com/salsabytes/vartanime/issues) |
+| 💬 Diskusi | [github.com/salsabytes/vartanime/discussions](https://github.com/salsabytes/vartanime/discussions) |
 | ⭐ Kontribusi | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 📜 Lisensi | [MIT License](LICENSE) |
 
@@ -205,5 +205,5 @@ Dibuat dengan ❤️ buat **penikmat anime sub Indo** yang capek ribet buka brow
     Dibaca pake <a href="README.en.md">English version 🇬🇧</a>
   </sub>
   <br><br>
-  <img src="https://img.shields.io/badge/made%20with%20❤️%20and%20🐍-indonime-blue?style=flat-square" alt="Made with love and Python">
+  <img src="https://img.shields.io/badge/made%20with%20❤️%20and%20🐍-vartanime-blue?style=flat-square" alt="Made with love and Python">
 </div>

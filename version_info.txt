@@ -17,12 +17,12 @@ VSVersionInfo(
         StringTable(
           '040904B0',
           [StringStruct('CompanyName', 'Salsabytes'),
-           StringStruct('FileDescription', 'Indonime - Subtitle Indonesia Anime Searcher'),
+           StringStruct('FileDescription', 'Vartanime - Subtitle Indonesia Anime Searcher'),
            StringStruct('FileVersion', '2.0.0'),
-           StringStruct('InternalName', 'Indonime'),
+           StringStruct('InternalName', 'Vartanime'),
            StringStruct('LegalCopyright', 'MIT License'),
-           StringStruct('OriginalFilename', 'Indonime.exe'),
-           StringStruct('ProductName', 'Indonime'),
+           StringStruct('OriginalFilename', 'Vartanime.exe'),
+           StringStruct('ProductName', 'Vartanime'),
            StringStruct('ProductVersion', '2.0.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])

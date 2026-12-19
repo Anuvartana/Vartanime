@@ -1,4 +1,4 @@
-package com.indonime.app
+package com.vartanime.app
 
 import android.app.Application
 import android.content.res.Configuration

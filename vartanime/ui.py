@@ -25,7 +25,7 @@ class Palette:
   dim = theme.faint
   surface = theme.dim_bg
 
-BANNER_TITLE = "INDONIME"
+BANNER_TITLE = "VARTANIME"
 BANNER_SUB = "Subtitle Indonesia Anime Searcher — cari · tonton · nikmati"
 
 
@@ -98,6 +98,6 @@ def make_postplay_actions(current_idx: int, total: int) -> list[str]:
 def make_footer():
   print()
   w = term_width()
-  line = f"  ✦  {style('Indonime', 1, Palette.secondary)}  —  made with love for anime fans  ✦"
+  line = f"  ✦  {style('Vartanime', 1, Palette.secondary)}  —  made with love for anime fans  ✦"
   print(" " * max((w - len(strip_ansi(line))) // 2, 0) + line)
   print()

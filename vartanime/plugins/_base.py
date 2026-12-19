@@ -36,7 +36,10 @@ _ALLOWED_HOST_RE = (
   r'graphql\.anilist\.co|'
   r'(?:[\w-]+\.)*pixeldrain\.com|(?:[\w-]+\.)*mega\.co\.nz|'
   r'(?:[\w-]+\.)*mega\.co\.nz|(?:[\w-]+\.)*mega\.nz|(?:[\w-]+\.)*dl\.xtwap\.top|'
-  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com'
+  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com|'
+  # mpv auto-install: GitHub release builds + 7-zip.org standalone extractor.
+  r'api\.github\.com|github\.com|(?:[\w-]+\.)*githubusercontent\.com|'
+  r'(?:[\w-]+\.)*7-zip\.org'
   r')(?::\d+)?(?:[/?#].*)?)$'
 )
 _ALLOWED_RE = re.compile(_ALLOWED_HOST_RE, re.IGNORECASE)

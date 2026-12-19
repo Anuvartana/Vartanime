@@ -1,6 +1,6 @@
-// Indonime — React Native (Expo SDK 57) web/native app.
+// Vartanime — React Native (Expo SDK 57) web/native app.
 // Port pixel-faithful; desktop GUI (app.py + server.py) nyaji app/dist (RN web),
-// React web Vite lama (ui/) sudah dihapus. Backend: Python (indonime/), port 8756.
+// React web Vite lama (ui/) sudah dihapus. Backend: Python (vartanime/), port 8756.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
@@ -1449,7 +1449,7 @@ function Footer({ onJump, onNavigate }: FooterProps) {
         </View>
       </View>
       <View style={[s.footerCopy, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }]}>
-        <Text style={s.footerCopyText}>© 2026 Indonime. Dibuat dengan</Text>
+        <Text style={s.footerCopyText}>© 2026 Vartanime. Dibuat dengan</Text>
         <Ic.star color={C.accent} size={13} />
         <Text style={s.footerCopyText}>untuk pecinta anime.</Text>
       </View>

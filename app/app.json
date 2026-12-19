@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Indonime",
-    "slug": "indonime",
+    "name": "Vartanime",
+    "slug": "vartanime",
     "version": "2.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -16,7 +16,7 @@
       }
     },
     "android": {
-      "package": "com.indonime.app",
+      "package": "com.vartanime.app",
       "adaptiveIcon": {
         "backgroundColor": "#0F0F23",
         "foregroundImage": "./assets/android-icon-foreground.png",

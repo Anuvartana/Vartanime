@@ -5,7 +5,7 @@ import sys
 
 def _stdio_fix():
   if sys.stdout is None or sys.stderr is None:  # --noconsole build
-    d = os.path.join(os.path.expanduser('~'), '.indonime')
+    d = os.path.join(os.path.expanduser('~'), '.vartanime')
     os.makedirs(d, exist_ok=True)
     sys.stdout = sys.stderr = open(os.path.join(d, 'gui.log'), 'a',
                                    encoding='utf-8', buffering=1)
@@ -41,7 +41,7 @@ def _webview2_present():
 def _install_webview2():
   from ctypes import windll
   windll.user32.MessageBoxW(0, 'WebView2 runtime tidak ditemukan — '
-                             'menginstal otomatis...', 'Indonime', 0x40)
+                             'menginstal otomatis...', 'Vartanime', 0x40)
   dst = os.path.join(tempfile.gettempdir(), 'webview2-setup.exe')
   try:
     urllib.request.urlretrieve(_BOOTSTRAP_URL, dst)  # nosec B310: hardcoded Microsoft fwlink
@@ -54,7 +54,7 @@ def _install_webview2():
   if not _webview2_present():
     windll.user32.MessageBoxW(0, 'Instalasi WebView2 gagal. Install manual: '
                              'https://developer.microsoft.com/microsoft-edge/webview2/',
-                             'Indonime', 0x10)
+                             'Vartanime', 0x10)
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
   if not headless and not _webview2_present():
     _install_webview2()
 
-  from indonime.server import _STATIC_DIR, start_server
+  from vartanime.server import _STATIC_DIR, start_server
   port = start_server(port=8756 if (dev or headless) else 0,
                       static_dir=str(_STATIC_DIR))
   if headless:
@@ -73,7 +73,7 @@ def main():
   print(f'Debug: http://127.0.0.1:{port}  (chrome://inspect untuk DevTools)')
   import webview
   url = f'http://127.0.0.1:{port}/'
-  win = webview.create_window('Indonime', url, width=1180, height=800, min_size=(960, 640))
+  win = webview.create_window('Vartanime', url, width=1180, height=800, min_size=(960, 640))
   webview.start(debug=dev)
 
 

@@ -1,15 +1,15 @@
-# Indonime — React Native (Expo) + web
+# Vartanime — React Native (Expo) + web
 
 App TypeScript (Expo SDK 57): dipakai buat mobile (Android/iOS) DAN desktop GUI
 (pywebview via `react-native-web` build). React web Vite lama (`../ui/`) sudah
 dihapus — UI cuma satu sumber sekarang: `App.tsx` + `src/`. Backend tetap Python
-(`../indonime/`).
+(`../vartanime/`).
 
 ## Run mobile
 
 1. Start backend (dari root repo):
 
-       python -m indonime.app --headless   # server API aja, port 8756 (tanpa window GUI)
+       python -m vartanime.app --headless   # server API aja, port 8756 (tanpa window GUI)
 
 2. Start app:
 
@@ -35,7 +35,7 @@ dihapus — UI cuma satu sumber sekarang: `App.tsx` + `src/`. Backend tetap Pyth
 
 ## Build web (buat desktop GUI / exe)
 
-    npx expo export --platform web   # → app/dist (diserve indonime/server.py, dibundle build_exe.py)
+    npx expo export --platform web   # → app/dist (diserve vartanime/server.py, dibundle build_exe.py)
 
 Layout responsive: ≥900px = layout desktop penuh (topbar 1 baris, hero arrows,
 rail arrows, grid auto-fill, footer 3 kolom); <900px = mobile.

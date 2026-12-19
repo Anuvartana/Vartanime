@@ -1,6 +1,6 @@
 ---
 name: "\U0001F41B Laporkan Bug"
-about: Laporkan bug atau masalah di Indonime
+about: Laporkan bug atau masalah di Vartanime
 title: "[Bug]: "
 labels: bug
 assignees: VonAntaraxia
@@ -54,7 +54,7 @@ Tempelin log error, screenshot, atau rekaman layar di sini.
 
 - **OS & Versi:** contoh: Windows 11
 - **Python Version:** `python --version`
-- **Versi Indonime:** `pip show indonime` atau commit hash
+- **Versi Vartanime:** `pip show vartanime` atau commit hash
 - **Cara Install:** Portable (.exe) / Pip / Source (git clone)
 - **Mode:** TUI (interaktif) / CLI (search langsung)
 

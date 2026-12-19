@@ -1,18 +1,18 @@
 ---
 name: "\U0001F4A1 Saran Fitur"
-about: Saran ide baru buat Indonime
+about: Saran ide baru buat Vartanime
 title: "[Fitur]: "
 labels: enhancement
 assignees: salsabytes, VonAntaraxia
 
 ---
 
-Hai! Makasih udah mau ngasih saran buat Indonime. Ceritain aja ide kamu di sini! 💡
+Hai! Makasih udah mau ngasih saran buat Vartanime. Ceritain aja ide kamu di sini! 💡
 
 ---
 
 ### 📝 Deskripsi Fitur
-Fitur yang kamu pengen ada di Indonime — jelasin secara jelas.
+Fitur yang kamu pengen ada di Vartanime — jelasin secara jelas.
 
 ```
 

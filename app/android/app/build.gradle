@@ -7,18 +7,18 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
-def backendPy = new File(projectRoot, '../indonime')
+def backendPy = new File(projectRoot, '../vartanime')
 
 /**
  * Chaquopy only picks up python source dirs inside this module (dependencies
  * outside the android module are silently ignored), so stage the backend
- * package into build/generated/python-src/indonime before every build.
+ * package into build/generated/python-src/vartanime before every build.
  */
-def syncBackendPy = tasks.register('syncIndonimeBackend', Sync) {
+def syncBackendPy = tasks.register('syncVartanimeBackend', Sync) {
     from(backendPy) {
         include '**/*.py'
     }
-    into(layout.buildDirectory.dir('generated/python-src/indonime'))
+    into(layout.buildDirectory.dir('generated/python-src/vartanime'))
     // ponytail: copy every build; repo package is small (<1MB of .py)
 }
 
@@ -128,9 +128,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.indonime.app'
+    namespace 'com.vartanime.app'
     defaultConfig {
-        applicationId 'com.indonime.app'
+        applicationId 'com.vartanime.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 2

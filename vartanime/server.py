@@ -29,7 +29,7 @@ _DL_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
 # Embedded player (Kotlin/JavaFX) cache: downloads the full file first — MP4
 # providers without faststart (moov at end) can't start a range stream,
 # but a local file can. name = sha1(server_url) -> dedupe + resume.
-_PLAY_CACHE = os.path.join(os.path.expanduser("~"), ".indonime", "play")
+_PLAY_CACHE = os.path.join(os.path.expanduser("~"), ".vartanime", "play")
 # Active mega streams for browser playback: id → {path, stop, thread, file_size, ts}
 _mega_streams = {}
 _mega_stream_seq = [0]
@@ -58,7 +58,7 @@ def _providers():
 
 
 def _load_plugin(name):
-  return importlib.import_module(f"indonime.plugins.{name}")
+  return importlib.import_module(f"vartanime.plugins.{name}")
 
 
 def _same_host(url, base):
@@ -109,7 +109,7 @@ def _dl_worker(jid, server_url, title):
 
 def _play_cache_worker(jid, server_url, label):
   # Embedded player (JavaFX) needs the full file — mirrors _play routing, but
-  # saves to the play cache (~/.indonime/play) instead of cluttering Downloads.
+  # saves to the play cache (~/.vartanime/play) instead of cluttering Downloads.
   # If the cache file exists (sha1 url), finish without re-downloading.
   h = hashlib.sha1(server_url.encode()).hexdigest()[:16]
   out = io.StringIO()
@@ -506,7 +506,7 @@ class _Handler(BaseHTTPRequestHandler):
 
   def _play_cache(self, body):
     # Embedded player (Kotlin/JavaFX): download the full file to the play cache
-    # (~/.indonime/play), return job_id for progress polling. dest becomes a
+    # (~/.vartanime/play), return job_id for progress polling. dest becomes a
     # file:// URI in the client.
     try:
       url = body.get('server_url', '')
