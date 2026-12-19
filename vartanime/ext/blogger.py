@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlparse
 from ..plugins._base import HEADERS, http_get
 
 _HOSTS = {'www.blogger.com', 'blogger.com'}
+# ponytail: host check is suffix-based (any *.blogger.com) — mirrors serve
+# embeds from draft.blogger.com too; still anchored, not a wildcard.
 _CACHE = {}  # embed url -> (ts, [(label, url)]) — play+download probe the same embed
 _CACHE_TTL = 120
 # Muxed (video+audio, single-file) itags shown in the embeds we probe live:
@@ -32,12 +34,18 @@ def _formats(page):
   return out
 
 
+def _is_blogger(url):
+  # Host is blogger.com or any *.blogger.com subdomain (draft., www., …).
+  host = (urlparse(url).hostname or '').lower()
+  return host == 'blogger.com' or host.endswith('.blogger.com') or host in _HOSTS
+
+
 def list_formats(url):
   # -> [(height_label, url)] available muxed formats, best first (720p, 360p).
   hit = _CACHE.get(url)
   if hit and time.time() - hit[0] < _CACHE_TTL:
     return hit[1]
-  if urlparse(url).hostname not in _HOSTS:
+  if not _is_blogger(url):
     return []
   headers = {**HEADERS, 'Referer': 'https://otakudesu.la/',
              'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate',
