@@ -1,5 +1,5 @@
 // Client API — mirror ui/src/api.js, tapi base URL absolut (RN gak punya proxy Vite).
-// Backend: vartanime/server.py via vartanime/app.py --dev (port 8756, bind 127.0.0.1).
+// Backend: vartanime/server.py (jalanin: `python -m vartanime`), port 8756, bind 127.0.0.1.
 //   - Emulator Android: 10.0.2.2 = loopback host → otomatis.
 //   - Device fisik/Expo Go di HP: set EXPO_PUBLIC_API_URL=http://<IP-LAN-host>:8756
 //     (dan server harus bind 0.0.0.0 dulu supaya kebuka dari HP).

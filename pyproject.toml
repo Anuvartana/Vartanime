@@ -5,23 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vartanime"
 version = "2.0.1"
-description = "Subtitle Indonesia Anime Searcher - TUI application"
+description = "Subtitle Indonesia Anime Searcher - backend API for the Expo app"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "beautifulsoup4",
     "cryptography>=49.0.0",
-    "pyinstaller>=6.22.2",
-    "pywebview>=6.2.1",
-    "tuiko>=0.1.3",
 ]
 
-[project.scripts]
-vartanime = "vartanime:main"
-
 [project.urls]
-Source = "https://github.com/salsabytes/vartanime"
+Source = "https://github.com/Anuvartana/Vartanime"
 
 [tool.setuptools.packages.find]
 include = ["vartanime", "vartanime.*"]

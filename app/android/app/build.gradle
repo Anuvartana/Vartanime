@@ -31,11 +31,10 @@ chaquopy {
         version "3.13"
         // host python for pip; CI/dev set CHAQUOPY_PYTHON (e.g. uv-managed 3.13)
         buildPython System.getenv("CHAQUOPY_PYTHON") ?: "python"
-        // spike: validate wheel availability first — only cryptography + tuiko
+        // spike: validate wheel availability first — only cryptography + bs4
         pip {
             install "beautifulsoup4"
             install "cryptography"
-            install "tuiko"
         }
     }
     sourceSets {

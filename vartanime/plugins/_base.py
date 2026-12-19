@@ -36,10 +36,7 @@ _ALLOWED_HOST_RE = (
   r'graphql\.anilist\.co|'
   r'(?:[\w-]+\.)*pixeldrain\.com|(?:[\w-]+\.)*mega\.co\.nz|'
   r'(?:[\w-]+\.)*mega\.co\.nz|(?:[\w-]+\.)*mega\.nz|(?:[\w-]+\.)*dl\.xtwap\.top|'
-  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com|'
-  # mpv auto-install: GitHub release builds + 7-zip.org standalone extractor.
-  r'api\.github\.com|github\.com|(?:[\w-]+\.)*githubusercontent\.com|'
-  r'(?:[\w-]+\.)*7-zip\.org'
+  r'(?:[\w-]+\.)*gdplayer\.to|link\.desustream\.com'
   r')(?::\d+)?(?:[/?#].*)?)$'
 )
 _ALLOWED_RE = re.compile(_ALLOWED_HOST_RE, re.IGNORECASE)
@@ -94,9 +91,8 @@ def resolve_url(url, timeout=15):
   with _open(url, timeout) as r:
     return r.geturl()
 
-# Download url → dest in 64KB chunks with a tuiko progress bar; returns bytes.
-# on_total(total)/on_bytes(delta) → aggregate batch progress (workers report
-# deltas into one shared bar; the internal bar here draws into a discard buffer).
+# Download url → dest in 64KB chunks; returns bytes. Progress callbacks
+# (on_total/on_bytes) feed the app's HTTP job polling — no terminal bar.
 def http_download(url, dest, desc, timeout=30, out=None, on_total=None, on_bytes=None):
   from ..ui import progress
   with http_stream(url, timeout=timeout) as resp:

@@ -7,14 +7,6 @@ dist/
 build/
 *.egg
 
-# Build output
-Vartanime_dist/
-Vartanime_v*.zip
-out/
-
-# PyInstaller
-*.spec
-
 # C++ extension (compiled)
 *.pyd
 *.so
@@ -27,8 +19,6 @@ out/
 .DS_Store
 Thumbs.db
 
-# mpv (downloaded)
-mpv/
 venv
 .venv/
 

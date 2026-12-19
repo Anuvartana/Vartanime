@@ -52,7 +52,7 @@ def _items(media_list, take=24):
 
 def _get(variables, take=24):
   # AniList intermittent 5xx/gateway → retry 1x (empty results aren't cached,
-  # so transient errors don't stick; one retry covers web+RN+TUI).
+  # so transient errors don't stick; one retry covers web + RN).
   import time
   last = None
   for attempt in range(2):

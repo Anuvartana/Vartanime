@@ -9,8 +9,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-from tuiko import style
-from ..ui import Palette
+from ..ui import Palette, style
 from ..plugins._base import HEADERS, http_post_json, http_stream
 
 # AES via cryptography (hard dep)
@@ -47,9 +46,9 @@ def _mega_fid(url):
     return None, None
 
 
-# moov before mdat → the MP4 header is up front → mpv can play a still-growing file.
+# moov before mdat → the MP4 header is up front → player can play a still-growing file.
 # 4-byte scan over the first ~_EARLY_MB MB; a random 'moov' inside mdat data is a
-# ~0.05% chance, and worst case mpv just fails cleanly → the user retries.
+# ~0.05% chance, and worst case player just fails cleanly → the user retries.
 def _is_faststart(early):
   moov = early.find(b'moov')
   if moov == -1:
@@ -109,7 +108,7 @@ def _walk_boxes(buf):
 # streamable (faststart MP4 / MKV / not MP4) or the layout is unexpected.
 # 'done-early' = moov up front AND fully inside head: header is already on
 # disk, no range fetch needed — the caller just signals ready and lets the
-# sequential download continue behind mpv.
+# sequential download continue behind player.
 def _plan_moov_first(head, tail, file_size, tail_off):
   mdat_start = next((s for t, s, e in _walk_boxes(head) if t == b'mdat'), None)
   if mdat_start is None:
@@ -182,8 +181,8 @@ def _http_range(url, start, end, timeout=30):
     return None
 
 
-# Extra media buffered after the header before mpv may open: the header alone
-# (64KB ftyp+moov) parses but mpv exits(2) — its demuxer probes past the moov
+# Extra media buffered after the header before player may open: the header alone
+# (64KB ftyp+moov) parses but player exits(2) — its demuxer probes past the moov
 # into mdat and finds EOF. 2MB mdat opens clean (verified: 64KB→exit 2,
 # head+2MB→600 frames OK on a 41MB Compass 360p file at 0.4MB/s link).
 _STREAM_FLOOR = 2 * 1024 * 1024
@@ -192,7 +191,7 @@ _STREAM_FLOOR = 2 * 1024 * 1024
 # Rebuild a non-faststart MP4 as faststart, streaming via range fetches.
 # get_range(start, end) → decrypted bytes [start, end), or None on failure.
 # write(buf): append decrypted bytes to the output file.
-# mark_ready(): called once header + _STREAM_FLOOR are on disk → mpv can open.
+# mark_ready(): called once header + _STREAM_FLOOR are on disk → player can open.
 # Returns 'done' | 'fallback' (caller should use sequential download)
 # | 'abort' (header already written but the stream broke — stop, don't retry).
 def _write_moov_first(k, iv, file_size, get_range, write, mark_ready):
@@ -209,7 +208,7 @@ def _write_moov_first(k, iv, file_size, get_range, write, mark_ready):
   plan = _plan_moov_first(head, tail, file_size, tail_off)
   if plan == 'done-early':
     write(head)  # ftyp+moov
-    # Header only isn't playable (mpv demuxer probes into mdat → EOF → exit
+    # Header only isn't playable (player demuxer probes into mdat → EOF → exit
     # 2): buffer _STREAM_FLOOR of media first, then signal ready.
     floor_end = min(head_len + _STREAM_FLOOR, file_size)
     if floor_end > head_len:
@@ -218,7 +217,7 @@ def _write_moov_first(k, iv, file_size, get_range, write, mark_ready):
         return 'abort'
       write(chunk[head_len - (head_len & ~15):])
     mark_ready()
-    return 'streaming'  # sequential download continues behind mpv (offset-aware)
+    return 'streaming'  # sequential download continues behind player (offset-aware)
   if plan is None:
     return 'fallback'
   mdat_start, moov_start, moov_end = plan
@@ -226,8 +225,8 @@ def _write_moov_first(k, iv, file_size, get_range, write, mark_ready):
   moov = bytearray(tail[moov_start - tail_off: moov_end - tail_off])
   _patch_moov(moov, 0, len(moov), moov_end - moov_start)  # stco/co64 → new offsets
   write(moov)  # moov up front
-  # first mdat chunk before telling mpv to open — mirrors the faststart path
-  # where moov + the data following it are both present when mpv starts.
+  # first mdat chunk before telling player to open — mirrors the faststart path
+  # where moov + the data following it are both present when player starts.
   first_end = min(mdat_start + _MID_CHUNK, moov_start)
   if first_end > mdat_start:
     s16 = mdat_start & ~15
@@ -235,7 +234,7 @@ def _write_moov_first(k, iv, file_size, get_range, write, mark_ready):
     if chunk is None:
       return 'abort'
     write(chunk[mdat_start - s16:])
-  mark_ready()  # mpv can open now: header + first mdat data
+  mark_ready()  # player can open now: header + first mdat data
   pos = first_end
   while pos < moov_start:
     end = min(pos + _MID_CHUNK, moov_start)
@@ -342,11 +341,11 @@ def _run_prefetch(resp, q, stop):
 
 # Download+decrypt a MEGA file in the background; return early once streamable.
 # MP4 faststart (moov up front): returns the moment the moov box is fully
-# buffered — mpv opens in ~1s, the rest streams behind it.
+# buffered — player opens in ~1s, the rest streams behind it.
 # Non-faststart MP4 (moov at the end): rebuilt as faststart on the fly via
 # HTTP Range fetches (head + tail, then the mdat body) — same instant open.
 # MKV: returns after ~2MB. Range unsupported / unusual layout → sequential
-# full download (mpv opens when the file is complete).
+# full download (player opens when the file is complete).
 # moov must sit inside the last _TAIL_SCAN bytes; an oversized moov (>4MB,
 # rare) falls back to full-download-then-play.
 # Sequential download+decrypt fallback (original flow): full file, then play.
@@ -402,7 +401,7 @@ def _download_sequential(dl_link, k, iv, f, ready, stop, bytes_counter,
     bytes_counter[0] = downloaded
     # MKV: tiny header → stream once a small floor is buffered.
     # MP4: launch as soon as the moov box is fully inside the buffer
-    # (faststart) — a truncated moov is exactly why mpv can't open.
+    # (faststart) — a truncated moov is exactly why player can't open.
     if not ready.is_set():
       if _fmt[0] == 'mp4':
         if _is_faststart(early_buf) and _moov_complete(early_buf):
@@ -507,9 +506,9 @@ def resolve_mega_file_stream(url, file_id, err=None):
         if st == 'done':
           return
         if st == 'abort':
-          return  # header written, stream broke — mpv plays what's there; retry
+          return  # header written, stream broke — player plays what's there; retry
         if st == 'streaming':
-          # Faststart header already on disk + mpv launched: continue the
+          # Faststart header already on disk + player launched: continue the
           # sequential download behind it (offset-aware, appends after head).
           _download_sequential(dl_link, k, iv, f, ready, stop, bytes_counter,
                                early_bytes, mkv_floor, _fmt, skip=f.tell())
@@ -525,7 +524,7 @@ def resolve_mega_file_stream(url, file_id, err=None):
       ready.set()
       return
 
-    ready.set()  # always signal when the download finishes (mpv waits for this)
+    ready.set()  # always signal when the download finishes (player waits for this)
 
   dl_thread = threading.Thread(target=_download, daemon=True)
   dl_thread.start()

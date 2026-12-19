@@ -1,6 +1,6 @@
 // Vartanime — React Native (Expo SDK 57) web/native app.
-// Port pixel-faithful; desktop GUI (app.py + server.py) nyaji app/dist (RN web),
-// React web Vite lama (ui/) sudah dihapus. Backend: Python (vartanime/), port 8756.
+// Port pixel-faithful; backend Python (vartanime/server.py) nyaji app/dist (RN web).
+// React web Vite lama (ui/) sudah dihapus.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
@@ -1181,7 +1181,7 @@ function AnimeView({ anime, onPlay, onDownload, onBack }: AnimeViewProps) {
   const groups = useMemo(() => {
     const map = new Map<string, ResOption[]>()
     // Browser tak bisa decode MKV — sama spt web, hidden utk player mobile.
-    // TUI/mpv path tetap nge-serve.
+    // Backend tetap nyaji semua opsi (termasuk MKV).
     pickList.filter(o => !/mkv/i.test(o.label)).forEach(o => {
       const m = o.label.match(/^\[(.+?)\]\s*(.*)$/)
       const res = m ? m[1] : 'Lainnya'

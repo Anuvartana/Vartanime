@@ -2,7 +2,7 @@
 
 Hai, makasih udah mau berkontribusi ke **Vartanime**! 🎉
 
-Kami sangat menghargai bantuan kamu, baik itu lapor bug, saran fitur, atau langsung bantu ngoding. Dokumen ini bakal ngebantu kamu tahu gimana caranya berkontribusi dengan lancar.
+Vartanime itu app **Expo** (Android/iOS/web) dengan backend **Python**. Dokumen ini ngebantu kamu mulai ngoding dengan lancar.
 
 ---
 
@@ -23,69 +23,39 @@ Kami sangat menghargai bantuan kamu, baik itu lapor bug, saran fitur, atau langs
 
 ## Kode Etik
 
-Project ini mengikuti [Contributor Covenant Code of Conduct](https://www.contributor-covenant.org/). Dengan berpartisipasi, kamu diharapkan untuk menjunjung kode etik ini. Laporkan perilaku yang tidak pantas ke maintainer.
+Project ini mengikuti [Contributor Covenant Code of Conduct](https://www.contributor-covenant.org/). Dengan berpartisipasi, kamu diharapkan menjunjung kode etik ini. Laporkan perilaku yang tidak pantas ke maintainer.
 
 ---
 
 ## Cara Laporkan Bug
 
-Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/salsabytes/vartanime/issues).
+Nemuin bug? Bikin issue di [GitHub Issues](https://github.com/Anuvartana/Vartanime/issues).
 
 **Informasi yang perlu disertakan:**
 
 1. **Judul** yang jelas dan deskriptif
-2. **Langkah reproduksi** — langkah demi langkah untuk memunculkan bug
+2. **Langkah reproduksi** — langkah demi langkah
 3. **Expected behavior** — apa yang seharusnya terjadi
 4. **Actual behavior** — apa yang benar-benar terjadi
-5. **Screenshot / log error** — kalau ada, tempelin aja
+5. **Screenshot / log error** — kalau ada
 6. **Environment:**
-   - OS dan versi (contoh: Windows 10/11)
-   - Python versi berapa (`python --version`)
-   - Versi Vartanime (`pip show vartanime` atau `git log --oneline -1`)
-   - Player yang dipakai (mpv versi?)
-
-**Contoh template issue:**
-
-```markdown
-### Deskripsi
-[ceritakan bugnya]
-
-### Langkah Reproduksi
-1. Jalankan `vartanime search ...`
-2. Pilih episode ...
-3. ...
-
-### Expected
-[seharusnya apa]
-
-### Actual
-[yang terjadi]
-
-### Log
-[paste log errornya]
-
-### Environment
-- OS: Windows 11
-- Python: 3.11.5
-- Vartanime: v1.2.0
-```
+   - OS dan versi
+   - Python (`python --version`)
+   - Node (`node --version`)
+   - Platform app: Android / iOS / web
+   - Versi Vartanime (`git log --oneline -1`)
 
 ---
 
 ## Cara Ajukan Fitur
 
-Punya ide keren? Buka [Discussions](https://github.com/salsabytes/vartanime/discussions) dulu — diskusikan sebelum bikin PR biar nggak sia-sia.
+Punya ide keren? Buka [Discussions](https://github.com/Anuvartana/Vartanime/discussions) dulu — diskusikan sebelum bikin PR biar nggak sia-sia.
 
 **Fitur yang bakal dipertimbangkan:**
-- Provider baru (scraper untuk situs streaming lain)
-- Fitur yang bikin UX makin enak
-- Optimasi performa
-- Dukungan platform lain (Linux/macOS)
-
-**Sebaiknya diskusikan dulu kalau:**
-- Mau nambah provider — takut structuranya perlu penyesuaian
-- Mau refactor besar-besaran
-- Fitur yang butuh dependency berat
+- Provider baru (scraper situs streaming lain)
+- Fitur yang bikin UX app makin enak
+- Optimasi performa backend / ukuran app
+- Dukungan platform lain
 
 ---
 
@@ -94,41 +64,39 @@ Punya ide keren? Buka [Discussions](https://github.com/salsabytes/vartanime/disc
 ### Prasyarat
 
 - **Python 3.10+**
+- **Node 20+**
 - **Git**
-- **mpv** (akan diinstall otomatis kalau belum ada)
-- Sekitar 50MB ruang kosong
+- **uv** (opsional, ada `uv.lock`)
+- Android Studio + emulator (kalau mau build ke Android)
 
 ### Langkah
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/salsabytes/vartanime
-cd vartanime
+git clone https://github.com/Anuvartana/Vartanime
+cd Vartanime
 
-# 2. (Rekomendasi) Buat virtual environment
-python -m venv venv
-# Windows:
-venv\Scripts\activate
-# Linux/macOS:
-# source venv/bin/activate
+# 2. Backend
+uv sync                  # atau: pip install -e .
+python -m vartanime      # API + web di http://127.0.0.1:8756
 
-# 3. Install dependencies
-pip install -e .
-
-# 5. Jalankan
-python main.py
-# atau
-vartanime
+# 3. App (terminal terpisah)
+cd app
+npm install
+npx expo start
 ```
 
 ### Verifikasi
 
 ```bash
-# Cek apakah semua modul bisa di-import
-python -c "import vartanime; import ext; import plugins; print('OK')"
+# Semua modul backend bisa di-import
+python -c "from vartanime import server, discovery, resolve, downloads; print('OK')"
 
-# Cek CLI works
-python main.py search one piece
+# API hidup
+curl http://127.0.0.1:8756/api/jobs
+
+# Typecheck app
+cd app && npm run typecheck
 ```
 
 ---
@@ -136,37 +104,37 @@ python main.py search one piece
 ## Struktur Project
 
 ```
-vartanime/
-├── vartanime/              # Package utama
-│   ├── __init__.py        # Entry point, main() function
-│   ├── __main__.py        # `python -m vartanime`
-│   ├── ui.py              # TUI — tuiko (menu, prompt)
-│   ├── player.py          # Player — streaming via mpv
-│   ├── _mpv_install.py    # Auto-install mpv
-│   └── ext/               # Utility / extension modules
-│       ├── megaNZ.py      # Mega downloader + AES-128 CTR decrypt
-│       └── pdrain.py      # PixelDrain downloader
-├── plugins/               # Plugin system — provider scrapers
-│   └── __init__.py
-├── main.py                # CLI entry point (developer shortcut)
-├── pyproject.toml         # Build system config
-├── build_exe.py           # Build Vartanime.exe (PyInstaller)
-├── README.md              # Dokumentasi utama (Indonesia)
-├── README.en.md           # Dokumentasi (English)
-└── SECURITY.md            # Security policy
+Vartanime/
+├── app/                     # Expo app (Android/iOS/web)
+│   ├── App.tsx              # semua view: home/anime/player
+│   ├── src/                 # api.ts, styles.ts, theme.ts, icons.tsx
+│   └── android/             # project Android (Chaquopy bundle backend)
+├── vartanime/               # Backend Python
+│   ├── __main__.py          # `python -m vartanime`
+│   ├── server.py            # HTTP JSON API + static app/dist
+│   ├── discovery.py         # katalog & discovery (AniList)
+│   ├── resolve.py           # cocokin judul anime → provider
+│   ├── downloads.py         # helper download Mega / PixelDrain
+│   ├── ui.py                # log console polos
+│   ├── ext/                 # megaNZ.py, gdrive.py, pdrain.py
+│   └── plugins/             # otakudesu.py, anoboy.py, _base.py
+├── pyproject.toml
+├── README.md
+├── README.en.md
+└── SECURITY.md
 ```
 
 ### Penjelasan Modul
 
 | Modul | Fungsi |
 |---|---|
-| `vartanime/__init__.py` | Entry point `main()`, routing argumen CLI |
-| `vartanime/ui.py` | TUI interaktif: search, pilih episode, pilih provider |
-| `vartanime/player.py` | Handle streaming ke mpv, cleanup temp file |
-| `vartanime/_mpv_install.py` | Auto-install mpv lintas platform |
-| `vartanime/ext/megaNZ.py` | Download + decrypt link Mega (AES-128 CTR murni Python) |
-| `vartanime/ext/pdrain.py` | Download dari PixelDrain |
-| `vartanime/plugins/` | Scraper tiap provider (Otakudesu, Anoboy, dll) |
+| `vartanime/server.py` | HTTP JSON API (`/api/*`) + serve build web `app/dist` |
+| `vartanime/__main__.py` | Launcher backend: `python -m vartanime` (port 8756) |
+| `vartanime/discovery.py` | Katalog musiman, search, genre via AniList GraphQL |
+| `vartanime/resolve.py` | Matching judul AniList → judul provider |
+| `vartanime/downloads.py` | Download Mega / PixelDrain untuk app |
+| `vartanime/ext/` | Decrypt + resolver link (Mega AES-128 CTR, GDrive, PixelDrain) |
+| `vartanime/plugins/` | Scraper provider (Otakudesu, Anoboy) |
 
 ---
 
@@ -174,37 +142,17 @@ vartanime/
 
 ### Python
 
-- **Python 3.10+** — manfaatkan type hints, match-case, union types (`X | Y`)
+- **Python 3.10+**
 - **Ikuti [PEP 8](https://peps.python.org/pep-0008/)** — kecuali yang nggak praktis
-- **Type hints** — wajib untuk fungsi public, dianjurkan untuk internal
-- **Docstrings** — pake Google style atau sekedar komentar jelas
-- **Line length** — maksimal ~100 karakter (nggak kaku)
-
-### Contoh
-
-```python
-from typing import Optional
-
-
-def search_anime(query: str, provider: str = "otakudesu") -> list[dict]:
-    """Cari anime berdasarkan query.
-
-    Args:
-        query: Judul anime yang dicari.
-        provider: Nama provider (otakudesu, anoboy, dll).
-
-    Returns:
-        List of dict dengan keys: title, url, episode, dll.
-    """
-    ...
-```
-
-### Hal Lain
-
-- **Error handling** — jangan `except: pass`, minimal log atau raise specific exception
-- **Logging** — ganti `print()` dengan `logging` atau `rich.print()` untuk yang kritis
+- **2 spasi** di backend (konsisten dengan kode yang ada)
+- **Error handling** — jangan `except: pass`; log via `ui.print_error` / raise exception yang jelas
 - **Import order**: stdlib → third-party → local
-- **Jangan** commit file temp (`__pycache__/`, `.venv/`, dll)
+- **Jangan** commit file temp (`__pycache__/`, `.venv/`, `node_modules/`, `app/dist/`)
+
+### TypeScript / React Native
+
+- Typecheck: `npm run typecheck` (tsc --noEmit)
+- UI cuma satu sumber: `app/App.tsx` + `app/src/` — jangan bikin entry UI baru
 
 ---
 
@@ -212,47 +160,31 @@ def search_anime(query: str, provider: str = "otakudesu") -> list[dict]:
 
 ### Branching
 
-- `main` — branch stabil, siap rilis
-- `dev` / `<fitur>` — branch pengembangan, nanti PR ke `main`
-- Jangan commit langsung ke `main` kecuali hotfix kecil
+- `main` — branch stabil
+- `dev` / `<fitur>` — branch pengembangan, PR ke `main`
 
 ### Commit Message
 
-Pake **conventional commits** biar rapi:
+Pake **conventional commits** (bahasa Inggris, subject aja):
 
 ```
 <type>: <deskripsi singkat>
-
-<opsional: body lebih detail>
 ```
-
-**Type yang dipake:**
 
 | Type | Kapan |
 |---|---|
-| `feat` | Fitur baru (provider baru, command baru) |
+| `feat` | Fitur baru (provider baru, endpoint baru) |
 | `fix` | Perbaikan bug |
 | `refactor` | Refactor tanpa ubah behavior |
-| `style` | Perbaikan coding style (formatting, spasi) |
 | `docs` | Update dokumentasi |
 | `perf` | Optimasi performa |
-| `test` | Nambah / ubah test |
-| `chore` | Housekeeping (dependencies, build, CI) |
+| `chore` | Housekeeping (dependencies, build) |
 
-**Contoh:**
-
-```
-feat(provider): tambah provider Anoboy
-
-- Scraper halaman search Anoboy
-- Extract link PixelDrain
-- Register ke plugin system
-```
+Contoh:
 
 ```
-fix(player): handle mpv path dengan spasi
-
-mpv_path yang mengandung spasi sekarang di-quote.
+feat(provider): add anoboy search scraper
+fix(server): quote range header before proxying stream
 ```
 
 ---
@@ -261,102 +193,79 @@ mpv_path yang mengandung spasi sekarang di-quote.
 
 ### Checklist Sebelum PR
 
-- [ ] Kode sudah di-test secara manual
+- [ ] Kode sudah di-test manual
 - [ ] Tidak ada print/komentar debug yang ketinggalan
-- [ ] Nggak ada error/warning baru
-- [ ] Type hints udah ditambahin kalau perlu
+- [ ] Nggak ada error/warning baru (`python -m compileall vartanime`, `npm run typecheck` di `app/`)
 - [ ] Udah `git pull --rebase` dari `main` terbaru
-- [ ] Udah nambah / update dokumentasi kalau ada API baru
+- [ ] Dokumentasi di-update kalau ada perubahan perilaku
 
 ### Steps
 
 1. **Fork** repository (kalau kontributor eksternal)
-2. **Buat branch** baru dari `main`:
-   ```bash
-   git checkout -b feat/nama-fitur
-   ```
+2. **Buat branch** dari `main`: `git checkout -b feat/nama-fitur`
 3. **Commit** sesuai conventional commits
-4. **Push** ke fork / branch kamu
-5. **Buka Pull Request** ke `main`
-6. **Deskripsi PR** jelas — apa yang diubah dan kenapa
-7. **Tunggu review** — maintainer akan review, minta perubahan kalau perlu
-
-### Saat Review
-
-- Responsif terhadap feedback
-- Kalau ada perubahan, push aja commit baru (jangan force push dulu)
-- Setelah approve, maintainer yang handle merge
+4. **Push** dan **buka Pull Request** ke `main`
+5. **Tunggu review** — minta perubahan kalau perlu
 
 ---
 
 ## Testing
 
-Saat ini Vartanime belum punya test suite otomatis. Tapi kamu tetap diminta untuk:
+Saat ini belum ada test suite otomatis. Yang diharapkan:
 
-- **Test manual** — jalankan fitur yang kamu ubah
+- **Test manual** — jalankan fitur yang diubah lewat app / API
 - **Coba edge cases** — search kosong, network error, link rusak
-- **Test di Windows** — platform utama (kalau bisa di Linux juga bonus)
+- **Cek backend** — `python -m vartanime`, cek endpoint `/api/*`
+- **Cek app** — `npm run typecheck`, jalankan di web/emulator
 
-Kalau kamu mau nambahin test — itu sangat dihargai! 🎉
-
-Untuk test nanti kita bisa pake `pytest`. Contoh struktur yang bakal dipake:
-
-```python
-# tests/test_player.py
-def test_mpv_path_handling():
-    ...
-```
+Kalau mau nambahin test (pytest / jest) — sangat dihargai! 🎉
 
 ---
 
 ## Tips & Pitfalls
 
-### Untuk Kontributor Baru
-
-- **Mulai dari yang kecil** — cari issue label `good first issue` atau `help wanted`
-- **Tanya dulu** di Discussions kalau bingung — nggak ada pertanyaan bodoh
-- **Baca plugin yang udah ada** — contoh provider yang udah jalan
-
-### Pitfalls yang Sering
-
 | Masalah | Solusi |
 |---|---|
-| `ModuleNotFoundError` | Jalanin `pip install -e .` dulu |
-| mpv gak kedetek | Jalankan app — mpv auto-install, atau install manual |
-| Link Mega gagal decrypt | Pastikan link valid; cek log di `ext/megaNZ.py` |
-| Provider berubah struktur HTML | Update scraper — tinggal follow pattern yang ada |
+| `ModuleNotFoundError` | `uv sync` / `pip install -e .` dulu |
+| App gak ke-load anime (web) | Buka lewat `http://127.0.0.1:8756` atau set `EXPO_PUBLIC_API_URL`, jangan `npx expo start --web` polos |
+| HP fisik gak konek backend | Set `EXPO_PUBLIC_API_URL=http://<IP-LAN>:8756`, satu jaringan |
+| Link Mega gagal decrypt | Pastikan link valid; cek log `ext/megaNZ.py` |
+| Provider berubah struktur HTML | Update scraper di `plugins/` |
 
 ### Debugging
 
 ```bash
-# Mode verbose
-python main.py search one piece --verbose  # (kalau tersedia)
+# Cek provider scraping
+python -c "from vartanime.plugins import otakudesu; print(otakudesu.search('one piece'))"
 
-# Test component aja
-python -c "from ext.megaNZ import mega_download; print(mega_download('https://mega.nz/...'))"
-
-# Cek apakah provider scraping masih jalan
-python -c "from plugins import otakudesu; print(otakudesu.search('one piece'))"
+# Cek endpoint backend
+curl "http://127.0.0.1:8756/api/discover?provider=otakudesu"
 ```
 
 ---
 
 ## Build & Rilis
 
-### Build Portable (.exe)
+### Android
 
 ```bash
-python build.py
+cd app
+npx expo run:android      # dev build
+# atau EAS Build untuk release
 ```
 
-Hasilnya ada di `dist/Vartanime.exe`. Proses build pake PyInstaller (lihat `build_exe.py`).
+### Web
+
+```bash
+cd app
+npx expo export --platform web   # → app/dist, di-serve python -m vartanime
+```
 
 ### Rilis
 
-1. Update versi di `pyproject.toml`
-2. Commit dengan `chore(release): vX.Y.Z`
-3. Tag: `git tag vX.Y.Z`
-4. Build & upload ke GitHub Releases
+1. Update versi di `pyproject.toml` (dan `app/app.json` kalau perlu)
+2. Commit `chore(release): vX.Y.Z`
+3. Tag `vX.Y.Z` dan push
 
 ---
 
@@ -364,6 +273,6 @@ Hasilnya ada di `dist/Vartanime.exe`. Proses build pake PyInstaller (lihat `buil
 
 Makasih udah baca sampai sini! Setiap kontribusi — dari lapor typo sampe nambah provider baru — sangat berarti buat Vartanime. 🐍✨
 
-Kalau ada pertanyaan, jangan ragu buat buka [Discussions](https://github.com/salsabytes/vartanime/discussions) atau kontak langsung maintainer.
+Kalau ada pertanyaan, buka [Discussions](https://github.com/Anuvartana/Vartanime/discussions).
 
 **Happy coding!** 🎉

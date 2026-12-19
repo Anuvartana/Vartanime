@@ -1,38 +1,20 @@
 <div align="center">
   <h1>📺 Vartanime</h1>
-  <p><em>Nonton anime sub Indo dari terminal — cepat, ringan, tanpa browser.</em></p>
+  <p><em>Nonton anime sub Indo lewat app — cepat, ringan, tanpa browser.</em></p>
 
   <p>
     <img src="https://img.shields.io/badge/python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
-    <img src="https://img.shields.io/badge/platform-windows-lightgrey?style=flat-square&logo=windows&logoColor=white" alt="Platform Windows">
+    <img src="https://img.shields.io/badge/expo-SDK%2057-black?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 57">
     <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License MIT">
-    <a href="https://www.codefactor.io/repository/github/salsabytes/vartanime/issues/main"><img src="https://www.codefactor.io/repository/github/salsabytes/vartanime/badge?style=flat-square" alt="CodeFactor"></a>
-    <img src="https://img.shields.io/github/v/release/salsabytes/vartanime?style=flat-square&logo=github" alt="Latest Release">
-    <img src="https://img.shields.io/github/downloads/salsabytes/vartanime/total?style=flat-square&logo=github" alt="Downloads">
   </p>
 
   <p>
     <a href="#-kenapa-vartanime">Kenapa?</a> •
-    <a href="#-cara-pakai">Cara Pakai</a> •
-    <a href="#-dari-source-contributor">Instalasi</a> •
+    <a href="#-cara-pakai-dev">Cara Pakai</a> •
     <a href="#-fitur">Fitur</a> •
     <a href="#-provider">Provider</a> •
     <a href="#-struktur-project">Struktur</a>
   </p>
-
-  <br>
-
-  <img src="https://github.com/user-attachments/assets/e86c9815-cc39-47a4-b796-b9ab048c7410" alt="Vartanime TUI Demo" width="75%" style="border-radius: 10px;"/>
-
-  <br><br>
-
-  <a href="https://github.com/salsabytes/vartanime/releases/latest">
-    <img src="https://img.shields.io/badge/Download%20.exe-blue?style=for-the-badge&logo=windows&logoColor=white" alt="Download">
-  </a>
-  &nbsp;
-  <a href="#-cara-pakai">
-    <img src="https://img.shields.io/badge/Pip%20Install-black?style=for-the-badge&logo=python&logoColor=white" alt="Pip Install">
-  </a>
 </div>
 
 <br>
@@ -43,106 +25,56 @@
 
 | 😫 Ribet di Browser | ✅ Vartanime |
 |---|---|
-| Buka browser, cari situs, hadapi iklan, ganti episode manual | **`vartanime search one piece`** — langsung search + putar |
-| Download, buka player, hapus file sampah | Stream langsung lewat **mpv**, auto-cleanup ✅ |
-| Link Mega/PixelDrain pusing sendiri | Decrypt **otomatis** — tinggal tonton 🎬 |
-| Butuh Visual C++ 5GB buat compile | **Pure Python** — nggak perlu build tools sama sekali 🐍 |
+| Buka browser, cari situs, hadapi iklan, ganti episode manual | Cari di app → pilih episode → langsung nonton |
+| Download, buka player, hapus file sampah | Stream langsung di dalam app |
+| Link Mega/PixelDrain pusing sendiri | Decrypt **otomatis** 🎬 |
+| Butuh build tools cuma buat nonton | Backend **pure Python** + app **Expo** (Android/iOS/web) 🐍 |
 
-> **Intinya:** Dari `pip install` sampe nonton episode pertama — **kurang dari 2 menit**.
+---
 
-<br>
+## 🏗️ Arsitektur
 
-## 🚀 Cara Pakai
+- `app/` — app **Expo (React Native + web)**. Satu-satunya UI, buat mobile dan web.
+- `vartanime/` — **backend Python**: scraper provider, resolver link, download helper, dan HTTP JSON API di `127.0.0.1:8756` (server ini juga nyajiin build web `app/dist`).
+- Di Android, backend dibundle in-process lewat Chaquopy (native UI <-> `http://127.0.0.1:8756`).
 
-Ada **3 cara** pake Vartanime — pilih yang paling cocok buat kamu:
+---
 
-### 🟢 Paling Gampang — Portable
+## 🚀 Cara Pakai (dev)
 
-| Step | Aksi |
-|---|---|
-| 1️⃣ | Download [`Vartanime.exe`](https://github.com/salsabytes/vartanime/releases/latest) |
-| 2️⃣ | Buka exe — backend + UI + player langsung jalan, gak perlu install apa-apa |
-| 3️⃣ | Tinggal pilih anime & nonton! 🎉 |
-
-> ⚠️ **Windows bilang "virus"/"protected your PC"?** Bukan virus — exe gak di-sign
-> (pakai sertifikat berbayar) jadi SmartScreen/Defender nge-flag heuristic.
-> Cara lewatin:
-> - SmartScreen *"Windows protected your PC"* → klik **More info** → **Run anyway**,
->   atau klik kanan exe → **Properties** → centang **Unblock** (sekali doang).
-> - Defender deteksi beneran → **Windows Security → Protection history** →
->   **Restore** file-nya, terus **Allow on device**.
-> - Kode sumber terbuka, build dari repo: `python build_exe.py`.
-
-### 🔵 Via Pip (Developer)
+Prasyarat: **Python 3.10+**, **Node 20+**, **uv** (opsional, ada `uv.lock`).
 
 ```bash
-pip install vartanime
+git clone https://github.com/Anuvartana/Vartanime
+cd Vartanime
+
+# 1. Backend (terminal 1)
+uv sync                  # atau: pip install -e .
+python -m vartanime      # API + web app di http://127.0.0.1:8756
 ```
-
-| Command | Fungsi |
-|---|---|
-| `vartanime` | TUI mode — pake keyboard navigasi |
-| `vartanime search <judul>` | Search + play langsung dari CLI |
-| `vartanime search <judul> -p anoboy` | Ganti provider |
-
-### 🟡 Dari Source (Contributor)
 
 ```bash
-git clone https://github.com/salsabytes/vartanime
-cd vartanime
-
-# Pakai uv (punya uv.lock → versi ke-kunci persis):
-uv sync
-
-# atau pakai pip biasa:
-pip install -e .
-python main.py
+# 2. App (terminal 2)
+cd app
+npm install
+npx expo start           # a = emulator Android, w = web, scan QR = HP
 ```
 
-> **Tips:** `uv sync` / `pip install -e .` bikin kamu bisa panggil `vartanime` dari mana aja. Ubah kode → langsung jalan, nggak perlu install ulang.
-
-<br>
+- **Web desktop** — build dulu dengan `npx expo export --platform web`, terus buka `http://127.0.0.1:8756` (backend nyajiin `app/dist`).
+- **HP fisik / Expo Go** — set `EXPO_PUBLIC_API_URL=http://<IP-LAN-host>:8756 npx expo start` (detail di [`app/README.md`](app/README.md)).
+- **Android build** — `npx expo run:android` (dev build) atau EAS Build (release).
 
 ---
 
 ## 🧩 Fitur
 
-<div>
-  <table>
-    <tr>
-      <td align="center" width="33%">🔍</td>
-      <td align="center" width="33%">📡</td>
-      <td align="center" width="33%">🔐</td>
-    </tr>
-    <tr>
-      <td align="center"><strong>Search & Stream</strong></td>
-      <td align="center"><strong>Multi-Provider</strong></td>
-      <td align="center"><strong>Auto Decrypt</strong></td>
-    </tr>
-    <tr>
-      <td align="center">Cari anime, pilih episode, langsung putar. Selesai.</td>
-      <td align="center">Otakudesu + provider lain via plugin system 🔌</td>
-      <td align="center">PixelDrain & Mega — decrypt otomatis, <strong>pure Python AES</strong></td>
-    </tr>
-    <tr>
-      <td align="center">🎬</td>
-      <td align="center">⚡</td>
-      <td align="center">🧹</td>
-    </tr>
-    <tr>
-      <td align="center"><strong>Auto mpv Setup</strong></td>
-      <td align="center"><strong>Zero Build Tools</strong></td>
-      <td align="center"><strong>Auto Cleanup</strong></td>
-    </tr>
-    <tr>
-      <td align="center">mpv diinstall otomatis kalo belum ada</td>
-      <td align="center">Nggak perlu Visual C++ — <strong>beneran pure Python</strong></td>
-      <td align="center">File sementara dihapus otomatis pas keluar 🧽</td>
-    </tr>
-  </table>
-</div>
-
-<br>
+- ✅ **Search & stream in-app** — cari anime, pilih episode, langsung putar
+- ✅ **Multi-provider** — Otakudesu + Anoboy lewat plugin system 🔌
+- ✅ **Auto decrypt** — PixelDrain, Mega (AES-128 CTR pure Python), GDrive/xtwap resolver
+- ✅ **Katalog & discovery** — trending/seasonal/ongoing/genre dari AniList
+- ✅ **Backend lokal** — semua request ke `127.0.0.1:8756`, nggak butuh server luar
+- ✅ **Satu UI, semua platform** — Android, iOS, web (Expo)
+- ✅ **Tanpa build tools** — nggak perlu Visual C++
 
 ---
 
@@ -151,37 +83,31 @@ python main.py
 | Provider | Link Support | Status |
 |---|---|---|
 | **Otakudesu** | PixelDrain, Mega | ✅ Aktif |
-| **Anoboy** | PixelDrain | 🔜 Coming soon |
-
-> Dekripsi Mega pake **AES-128 CTR pure Python** — nggak perlu C++ extension. 🐍
-
-<br>
+| **Anoboy** | PixelDrain | ✅ Aktif |
 
 ---
 
 ## 🗂️ Struktur Project
 
 ```
-vartanime/
-├── 📁 vartanime/              # Package utama
-│   ├── __init__.py          # Entry point & CLI routing
-│   ├── __main__.py          # python -m vartanime
-│   ├── ui.py                # TUI — InquirerPy + Rich
-│   ├── player.py            # Streaming via mpv
-│   ├── 📁 ext/               # Utility modules
-│   │   ├── megaNZ.py        # Mega download + AES decrypt
-│   │   ├── pdrain.py        # PixelDrain downloader
-│   └── 📁 plugins/           # Provider scrapers
-│       ├── anoboy.py        # Anoboy provider
-│       ├── otakudesu.py     # Otakudesu provider
-│       └── _base.py         # Shared helpers
-├── 📄 main.py                # Dev entry point (python main.py)
-├── 📄 build_exe.py           # PyInstaller build script
-├── 📄 pyproject.toml         # Package config
-└── 📄 README.md              # Ini dia 😄
+Vartanime/
+├── 📁 app/                    # Expo app (Android/iOS/web)
+│   ├── App.tsx               # semua view: home/anime/player
+│   ├── src/                  # api.ts, styles.ts, theme.ts, icons.tsx
+│   └── android/              # project Android (Chaquopy bundle backend)
+├── 📁 vartanime/             # Backend Python
+│   ├── __main__.py           # `python -m vartanime` (API + web, port 8756)
+│   ├── server.py             # HTTP JSON API + static app/dist
+│   ├── discovery.py          # katalog & discovery (AniList GraphQL)
+│   ├── resolve.py            # cocokin judul anime → provider
+│   ├── downloads.py          # helper download Mega / PixelDrain
+│   ├── ui.py                 # log console polos
+│   ├── 📁 ext/               # megaNZ.py, gdrive.py, pdrain.py
+│   └── 📁 plugins/           # otakudesu.py, anoboy.py, _base.py
+├── 📄 pyproject.toml         # Package config backend
+├── 📄 README.md              # Ini dia 😄
+└── 📄 README.en.md           # English
 ```
-
-<br>
 
 ---
 
@@ -191,8 +117,8 @@ Dibuat dengan ❤️ buat **penikmat anime sub Indo** yang capek ribet buka brow
 
 | Tautan | URL |
 |---|---|
-| 🐛 Lapor Bug | [github.com/salsabytes/vartanime/issues](https://github.com/salsabytes/vartanime/issues) |
-| 💬 Diskusi | [github.com/salsabytes/vartanime/discussions](https://github.com/salsabytes/vartanime/discussions) |
+| 🐛 Lapor Bug | [github.com/Anuvartana/Vartanime/issues](https://github.com/Anuvartana/Vartanime/issues) |
+| 💬 Diskusi | [github.com/Anuvartana/Vartanime/discussions](https://github.com/Anuvartana/Vartanime/discussions) |
 | ⭐ Kontribusi | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 📜 Lisensi | [MIT License](LICENSE) |
 

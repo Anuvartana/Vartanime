@@ -1,103 +1,70 @@
-# Banner, headers, status messages — tuiko-based; loading bar too.
+# Plain console log helpers for the backend. The styled UI lives in the Expo
+# app (`app/`) — nothing here renders a TUI or ANSI escapes.
 import sys
 
-from tuiko import grad, progress, sep, strip_ansi, style, term_width, theme
-
 # Windows pipes default to cp1252 which can't encode emoji — force UTF-8 so
-# plain print() never crashes (real console + tuiko frames are unaffected).
-for _s in (sys.stdout, sys.stderr):
-  if hasattr(_s, "reconfigure"):
+# log prints never crash.
+def _force_utf8(stream):
+  reconf = getattr(stream, "reconfigure", None)
+  if callable(reconf):
     try:
-      _s.reconfigure(encoding="utf-8", errors="replace")
-    except (ValueError, OSError):  # io.UnsupportedOperation: can't change encoding
+      reconf(encoding="utf-8", errors="replace")
+    except (ValueError, OSError):
       pass
 
+
+for _s in (sys.stdout, sys.stderr):
+  _force_utf8(_s)
+
+
+def style(text, *_):
+  # Callers pass Palette.* color codes; the log is plain text now.
+  return str(text)
+
+
 class Palette:
-  primary = 117   # sky cyan
-  accent = 220   # gold
-  error = 203   # red
-  warning = 214   # orange
-  secondary = theme.accent_bright   # bright pink/purple
-  success = theme.success
-  muted = theme.muted
-  border = theme.border
-  text = theme.text
-  dim = theme.faint
-  surface = theme.dim_bg
-
-BANNER_TITLE = "VARTANIME"
-BANNER_SUB = "Subtitle Indonesia Anime Searcher — cari · tonton · nikmati"
+  # Attribute names kept so callers stay unchanged.
+  primary = accent = error = warning = secondary = success = 0
+  muted = border = text = dim = surface = 0
 
 
-# Header tuple for tuiko select/prompt frames (gradient title + subtitle).
-def banner_header():
-  return (BANNER_TITLE, style(f"  {BANNER_SUB}", theme.muted))
+def _emit(icon, msg):
+  stream = sys.stdout or sys.stderr
+  if stream is None:  # no console attached: nothing to log to
+    return
+  try:
+    stream.write(f"  {icon}  {msg}\n")
+  except Exception:
+    pass
 
 
-# Centered gradient banner outside interactive frames.
-def print_banner():
-  w = term_width()
-  title = grad(f"  {BANNER_TITLE}  ", theme.grad)
-  print()
-  print(" " * max((w - len(strip_ansi(title))) // 2, 0) + title)
-  print(" " * max((w - len(BANNER_SUB)) // 2, 0) + style(BANNER_SUB, Palette.muted))
-  print()
+def print_step(msg):
+  _emit("➜", msg)
 
 
-# Styled section header.
-def print_header(title: str, icon: str = ""):
-  print()
-  label = f"  {icon}  {title}" if icon else f"  {title}"
-  print(style(label, 1, Palette.accent))
-  print(sep(max(term_width() - 2, 10), color=Palette.border))
-  print()
+def print_success(msg):
+  _emit("✓", msg)
 
 
-# Status messages
-def _print_msg(icon: str, color: int, msg: str, dim=False):
-  print(f"  {style(icon, 1, color)}  {style(msg, Palette.dim) if dim else style(msg, Palette.text)}")
+def print_error(msg):
+  _emit("✘", msg)
 
 
-def print_step(msg: str):
-  _print_msg("➜", Palette.primary, msg, dim=True)
+def print_warning(msg):
+  _emit("⚠", msg)
 
 
-def print_success(msg: str):
-  _print_msg("✓", Palette.success, msg)
+class _Progress:
+  # No-op: download progress reaches the app through the HTTP job API.
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *exc):
+    return False
+
+  def __call__(self, n=None):
+    pass
 
 
-def print_error(msg: str):
-  _print_msg("✘", Palette.error, msg)
-
-
-def print_warning(msg: str):
-  _print_msg("⚠", Palette.warning, msg)
-
-
-# Faint horizontal rule.
-def print_separator():
-  print()
-  print(sep(max(term_width() - 2, 10), color=Palette.surface))
-  print()
-
-
-# Post-play menu: context-aware command list.
-def make_postplay_actions(current_idx: int, total: int) -> list[str]:
-  actions = []
-  if current_idx + 1 < total:
-    actions.append("▶  NEXT")
-  if current_idx > 0:
-    actions.append("◀  PREV")
-  actions.append("↺  REPLAY")
-  actions.append("⚙  QUALITY")
-  actions.append("✖  QUIT")
-  return actions
-
-
-# Clean centered footer.
-def make_footer():
-  print()
-  w = term_width()
-  line = f"  ✦  {style('Vartanime', 1, Palette.secondary)}  —  made with love for anime fans  ✦"
-  print(" " * max((w - len(strip_ansi(line))) // 2, 0) + line)
-  print()
+def progress(desc="", total=None, out=None):
+  return _Progress()

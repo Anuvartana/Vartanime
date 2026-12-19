@@ -1,15 +1,14 @@
 # Vartanime — React Native (Expo) + web
 
-App TypeScript (Expo SDK 57): dipakai buat mobile (Android/iOS) DAN desktop GUI
-(pywebview via `react-native-web` build). React web Vite lama (`../ui/`) sudah
-dihapus — UI cuma satu sumber sekarang: `App.tsx` + `src/`. Backend tetap Python
-(`../vartanime/`).
+App TypeScript (Expo SDK 57): dipakai buat mobile (Android/iOS) DAN web.
+React web Vite lama (`../ui/`) sudah dihapus — UI cuma satu sumber sekarang:
+`App.tsx` + `src/`. Backend tetap Python (`../vartanime/`).
 
 ## Run mobile
 
 1. Start backend (dari root repo):
 
-       python -m vartanime.app --headless   # server API aja, port 8756 (tanpa window GUI)
+       python -m vartanime   # server API + web app, port 8756
 
 2. Start app:
 
@@ -30,12 +29,12 @@ dihapus — UI cuma satu sumber sekarang: `App.tsx` + `src/`. Backend tetap Pyth
 
       EXPO_PUBLIC_API_URL=http://127.0.0.1:8756 npx expo start --web
 
-  Untuk desktop GUI cukup `python app.py --dev` (atau `python main.py --dev`), page
-  sama-origin dengan backend → relative jalan, tanpa env.
+  Untuk desktop web cukup `python -m vartanime` lalu buka http://127.0.0.1:8756 —
+  page same-origin dengan backend → relative jalan, tanpa env.
 
-## Build web (buat desktop GUI / exe)
+## Build web
 
-    npx expo export --platform web   # → app/dist (diserve vartanime/server.py, dibundle build_exe.py)
+    npx expo export --platform web   # → app/dist (diserve vartanime/server.py)
 
 Layout responsive: ≥900px = layout desktop penuh (topbar 1 baris, hero arrows,
 rail arrows, grid auto-fill, footer 3 kolom); <900px = mobile.

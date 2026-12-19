@@ -3,7 +3,7 @@ name: "\U0001F4A1 Saran Fitur"
 about: Saran ide baru buat Vartanime
 title: "[Fitur]: "
 labels: enhancement
-assignees: salsabytes, VonAntaraxia
+assignees: VonAntaraxia
 
 ---
 

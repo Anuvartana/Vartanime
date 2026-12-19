@@ -3,7 +3,7 @@
 # gdplayer.to: AAEncode blob → octal-unescape → packed JS → apx/ps/pd/kaken/qsx
 #   vars → GET config + POST sources (AES-CBC) → dcx decrypt → video URL.
 # The final stream-vid URL is often WAF-gated (text/html to HEAD probes). The
-# HEAD check below keeps the app from launching mpv into a dead link.
+# HEAD check below keeps the app from launching player into a dead link.
 import base64
 import html as _html
 import json
@@ -11,8 +11,7 @@ import re
 import urllib.parse
 
 from ..plugins._base import HEADERS, _open, http_get, http_head
-from ..ui import Palette
-from tuiko import style
+from ..ui import Palette, style
 
 # Inline scripts: no src attr, content up to the closing tag. The end-tag
 # allows trailing whitespace/attrs — `</script\n bar>` must still terminate.

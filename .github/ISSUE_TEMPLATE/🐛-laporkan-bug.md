@@ -52,11 +52,11 @@ Tempelin log error, screenshot, atau rekaman layar di sini.
 
 ### 🖥️ Environment
 
-- **OS & Versi:** contoh: Windows 11
+- **OS & Versi:** contoh: Windows 11 / Android 15
 - **Python Version:** `python --version`
-- **Versi Vartanime:** `pip show vartanime` atau commit hash
-- **Cara Install:** Portable (.exe) / Pip / Source (git clone)
-- **Mode:** TUI (interaktif) / CLI (search langsung)
+- **Versi Vartanime:** commit hash (`git log --oneline -1`)
+- **Platform app:** Android / iOS / web
+- **Cara install:** Expo Go / dev build / `expo run:android` / web (`expo export`)
 
 ---
 

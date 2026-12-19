@@ -1,6 +1,5 @@
 from urllib.parse import urlparse
-from tuiko import style
-from ..ui import Palette
+from ..ui import Palette, style
 from ..plugins._base import http_head, resolve_url
 
 
@@ -31,7 +30,7 @@ def _api_url(url):
     return None
   file_id = url.split('/')[-1].split('?')[0]
   api_url = f"https://pixeldrain.com/api/file/{file_id}"
-  # HEAD check prevents mpv launching into a dead file (451 takedown)
+  # HEAD check prevents player launching into a dead file (451 takedown)
   return api_url if _is_playable(api_url) else None
 
 

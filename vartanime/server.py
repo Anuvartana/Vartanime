@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import (
+from .downloads import (
   _compatible_servers, _download_mega, _download_pdrain,
   _is_mega_link, _safe_name,
 )
@@ -324,7 +324,7 @@ class _Handler(BaseHTTPRequestHandler):
     try:
       url = body.get('server_url', '')
       label = body.get('label', '').lower()
-      # Route by label (server name) + URL — mirrors TUI routing logic.
+      # Route by label (server name) + URL — mirrors the download routing.
       if 'mega' in label or 'mega' in url.lower():
         return self._play_mega_stream(url)
       if 'gdrive' in label or 'xtwap' in url.lower() or 'gdplayer' in url.lower():
@@ -449,7 +449,7 @@ class _Handler(BaseHTTPRequestHandler):
       end = file_size
     # Wait for data at the requested offset — stall-based, generous. A 416
     # while the file is still growing kills Chromium's media pipeline (gray
-    # video, no error) and makes mpv seek-fail → corrupt packets. Only 416
+    # video, no error) and makes player seek-fail → corrupt packets. Only 416
     # when the offset is genuinely past EOF; otherwise close the connection
     # silently on timeout so the client retries.
     avail = 0
