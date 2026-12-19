@@ -184,7 +184,8 @@ function AppInner() {
     try {
       // Rilis Terbaru: url langsung dari rail. Selain itu resolve judul dulu.
       if (item.url) {
-        const prov = item.url.includes('otakudesu') ? 'otakudesu' : 'animasu'  // anoboy nonaktif
+        const prov = item.url.includes('otakudesu') ? 'otakudesu'
+          : item.url.includes('oploverz') ? 'oploverz' : 'animasu'  // anoboy nonaktif
         const w = await probeOpen(prov, item.url)
         if (w) return openAnime(item, w)
       }

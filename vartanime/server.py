@@ -21,7 +21,7 @@ from .downloads import (
 from . import discovery
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
-from .ext import blogger, gdrive, megaNZ, pdrain, yourupload
+from .ext import blogger, filedon, gdrive, megaNZ, pdrain, yourupload
 from .ext.megaNZ import _mega_fid
 from .plugins._base import HEADERS, http_stream, resolve_url
 
@@ -107,6 +107,9 @@ def _dl_worker(jid, server_url, title, label=''):
     elif 'yourupload' in server_url.lower() or 'yourupload' in label.lower():
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg, scraper=yourupload.scrape)
+    elif 'filedon' in server_url.lower() or 'filedon' in label.lower():
+      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
+                                            out=out, agg=agg, scraper=filedon.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg)
@@ -146,6 +149,9 @@ def _play_cache_worker(jid, server_url, label):
     elif 'yourupload' in label.lower() or 'yourupload' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg, scraper=yourupload.scrape)
+    elif 'filedon' in label.lower() or 'filedon' in server_url.lower():
+      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                            out=out, agg=agg, scraper=filedon.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
@@ -290,9 +296,9 @@ class _Handler(BaseHTTPRequestHandler):
 
   @staticmethod
   def _pool():
-    # Fallback resolve order: otakudesu first, animasu backup.
+    # Fallback resolve order: otakudesu first, animasu backup, oploverz last.
     # anoboy nonaktif sementara (plugin tetap ada, tinggal balikin di sini).
-    return [(n, _load_plugin(n)) for n in ('otakudesu', 'animasu')]
+    return [(n, _load_plugin(n)) for n in ('otakudesu', 'animasu', 'oploverz')]
 
   def _discover(self, q):
     # List layer (AniList) — item shape {id anilist-*, title, image, ...}.
@@ -362,6 +368,12 @@ class _Handler(BaseHTTPRequestHandler):
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
         return self._json(500, {'error': 'Gagal resolve stream YourUpload.'})
+      # FileDon embed (oploverz mirrors): embed page → signed R2 MP4.
+      if 'filedon' in label or 'filedon.co' in url.lower():
+        target = filedon.scrape(url)
+        if target:
+          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
+        return self._json(500, {'error': 'Gagal resolve stream FileDon.'})
       # Route by label (server name) + URL — mirrors the download routing.
       if 'mega' in label or 'mega' in url.lower():
         return self._play_mega_stream(url)
