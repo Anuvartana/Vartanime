@@ -60,6 +60,64 @@ export interface DiscoverResp {
   results?: Item[]
 }
 
+export interface ContinueItem {
+  series_id: number
+  provider: string
+  series_url: string
+  title: string
+  image: string
+  ep_url: string
+  ep_title: string
+  ep_index: number
+  position_sec: number
+  duration_sec: number
+  updated_at: number
+}
+
+export interface HistorySeries {
+  series_id: number
+  title: string
+  image: string
+  provider: string
+  series_url: string
+  anilist_id?: string | null
+  last_ep_title: string
+  last_position_sec: number
+  last_updated_at: number
+  eps_watching: number
+  eps_completed: number
+}
+
+export interface EpisodeProgress {
+  ep_index: number
+  ep_url: string
+  ep_title: string
+  position_sec: number
+  duration_sec: number
+  status: 'watching' | 'completed'
+  updated_at: number
+}
+
+export interface ProgressBody {
+  provider: string
+  series_url: string
+  title: string
+  image: string
+  anilist_id?: string | null
+  ep_url: string
+  ep_title: string
+  ep_index: number
+  position_sec: number
+  duration_sec: number
+}
+
+export interface ResumeResp {
+  position_sec?: number
+  duration_sec?: number
+  status?: 'watching' | 'completed'
+  ep_index?: number
+}
+
 let _webBase: string | null = null
 
 // Base API di-resolve runtime, bukan build-time: native → host backend; web → cek dulu
@@ -113,4 +171,22 @@ export const api = {
   play: (u: string, l: string) => post<PlayResp>('/api/play', { server_url: u, label: l }),
   download: (u: string, t: string, l?: string) => post<unknown>('/api/download', { server_url: u, title: t, label: l ?? '' }),
   jobs: () => get<{ jobs: Job[] }>('/api/jobs'),
+  // Watch history (SQLite di backend)
+  historyProgress: (body: ProgressBody) =>
+    post<{ ok: boolean; status: string; series_id: number }>('/api/history/progress', body),
+  continueWatching: (limit = 20) =>
+    get<{ items: ContinueItem[] }>(`/api/history?tab=continue&limit=${limit}`),
+  historySeries: (limit = 20, offset = 0) =>
+    get<{ items: HistorySeries[] }>(`/api/history?tab=series&limit=${limit}&offset=${offset}`),
+  historyDetailById: (seriesId: number) =>
+    get<{ series: HistorySeries & { series_url: string }; episodes: EpisodeProgress[] }>(
+      `/api/history/detail?series_id=${seriesId}`),
+  historyDetailByKey: (provider: string, seriesUrl: string) =>
+    get<{ series: HistorySeries & { series_url: string }; episodes: EpisodeProgress[] }>(
+      `/api/history/detail?provider=${provider}&series_url=${encodeURIComponent(seriesUrl)}`),
+  historyResume: (provider: string, seriesUrl: string, epUrl: string, epIndex?: number) =>
+    get<ResumeResp>(
+      `/api/history/resume?provider=${provider}&series_url=${encodeURIComponent(seriesUrl)}&ep_url=${encodeURIComponent(epUrl)}${epIndex !== undefined ? '&ep_index=' + epIndex : ''}`),
+  historyClear: (seriesId?: number) =>
+    post<{ ok: boolean }>('/api/history/clear', seriesId === undefined ? {} : { series_id: seriesId }),
 }
