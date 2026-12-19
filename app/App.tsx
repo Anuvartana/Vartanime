@@ -47,7 +47,7 @@ function firstSettled<T>(ps: Promise<T | null>[]): Promise<T | null> {
 const Brk = createContext({ desktop: false, width: 0 })
 const useBrk = () => useContext(Brk)
 
-type ViewName = 'home' | 'anime' | 'player' | 'list'
+type ViewName = 'home' | 'anime' | 'player' | 'list' | 'history'
 
 interface AnimeState {
   item: Item | null
@@ -138,6 +138,7 @@ function AppInner() {
       if (view === 'player') { setView('anime'); return true }
       if (view === 'anime') { goHome(); return true }
       if (view === 'list') { goHome(); return true }
+      if (view === 'history') { goHome(); return true }
       return false
     })
     return () => sub.remove()
@@ -344,6 +345,10 @@ function AppInner() {
       {view === 'list' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12 }}>
           <AlphaGrid onPick={pickAnime} fullPage onBack={goHome} />
+        </View>
+      ) : view === 'history' ? (
+        <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12 }}>
+          <HistoryView onPickContinue={pickContinue} onBack={goHome} />
         </View>
       ) : (
       <ScrollView ref={scrollRef} style={s.scroll} keyboardShouldPersistTaps="handled"
@@ -1630,6 +1635,9 @@ function Footer({ onJump, onNavigate }: FooterProps) {
           <Pressable onPress={() => onNavigate('list')}>
             <Text style={s.footerLinkText}>Daftar Anime</Text>
           </Pressable>
+          <Pressable onPress={() => onNavigate('history')}>
+            <Text style={s.footerLinkText}>Riwayat Nonton</Text>
+          </Pressable>
         </View>
         <View style={[s.footerCol, desktop && { flex: 1 }]}>
           <Text style={s.footerTitle}>Bantuan</Text>
@@ -1645,6 +1653,137 @@ function Footer({ onJump, onNavigate }: FooterProps) {
         <Ic.star color={C.accent} size={13} />
         <Text style={s.footerCopyText}>untuk pecinta anime.</Text>
       </View>
+    </View>
+  )
+}
+
+/* ── History page ───────────────────────────────────────── */
+
+interface HistoryViewProps {
+  onPickContinue: (it: import('./src/api').ContinueItem) => void
+  onBack: () => void
+}
+
+type HistDetail = {
+  series: import('./src/api').HistorySeries & { series_url: string }
+  episodes: import('./src/api').EpisodeProgress[]
+}
+
+function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
+  const [items, setItems] = useState<import('./src/api').HistorySeries[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [openId, setOpenId] = useState<number | null>(null)
+  const [details, setDetails] = useState<Record<number, HistDetail | null>>({})
+  const PAGE = 20
+
+  const load = useCallback((offset: number, append: boolean) => {
+    if (append) setLoadingMore(true); else setLoading(true)
+    api.historySeries(PAGE, offset)
+      .then(r => {
+        const list = r.items ?? []
+        setItems(prev => append ? [...prev, ...list] : list)
+        setHasMore(list.length >= PAGE)
+      }).catch(() => {}).finally(() => { setLoading(false); setLoadingMore(false) })
+  }, [])
+
+  useEffect(() => { load(0, false) }, [load])
+
+  const toggle = (sid: number) => {
+    if (openId === sid) { setOpenId(null); return }
+    setOpenId(sid)
+    if (!(sid in details)) {
+      setDetails(prev => ({ ...prev, [sid]: null }))
+      api.historyDetailById(sid)
+        .then(r => setDetails(prev => ({ ...prev, [sid]: r })))
+        .catch(() => setDetails(prev => ({ ...prev, [sid]: null })))
+    }
+  }
+
+  const removeSeries = (sid: number) => {
+    api.historyClear(sid)
+      .then(() => {
+        setItems(prev => prev.filter(x => x.series_id !== sid))
+        setDetails(prev => { const n = { ...prev }; delete n[sid]; return n })
+        if (openId === sid) setOpenId(null)
+      }).catch(() => {})
+  }
+
+  if (loading) {
+    return (
+      <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+        <Spinner />
+        <Text style={s.hint}>Memuat riwayat…</Text>
+      </View>
+    )
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+        <Pressable onPress={onBack} hitSlop={8} style={{ padding: 4 }}>
+          <Ic.back color={C.fgDim} size={20} />
+        </Pressable>
+        <Ic.clock color={C.primary2} size={18} />
+        <Text style={s.sectionTitle}>Riwayat Nonton</Text>
+      </View>
+
+      {items.length === 0 ? (
+        <Text style={[s.hint, s.hintCenter]}>Belum ada riwayat nonton.</Text>
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {items.map(it => {
+            const open = openId === it.series_id
+            const det = details[it.series_id]
+            return (
+              <View key={it.series_id} style={s.rankCard}>
+                <Pressable onPress={() => toggle(it.series_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flex: 1 }}>
+                  <Poster item={{ title: it.title, image: it.image, image_full: it.image }} style={{ width: 64, height: 88, borderRadius: 10 }} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.popTitle} numberOfLines={1}>{it.title}</Text>
+                    <Text style={s.popMeta}>
+                      {it.last_ep_title} · {fmtClock(it.last_position_sec)}
+                    </Text>
+                    <Text style={s.dim}>
+                      {it.eps_completed} selesai · {it.eps_watching} berjalan
+                    </Text>
+                  </View>
+                  <Text style={s.dim}>{open ? '▾' : '▸'}</Text>
+                </Pressable>
+                {open && (
+                  <View style={{ marginTop: 10, width: '100%' }}>
+                    {!det && <Text style={s.dim}>Memuat episode…</Text>}
+                    {det && det.episodes.map(e => (
+                      <View key={e.ep_url} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+                        <Text style={s.dim}>{String(e.ep_index + 1).padStart(2, '0')} · {e.ep_title}</Text>
+                        <Text style={[s.dim, e.status === 'completed' ? s.epDoneBadge : undefined]}>
+                          {e.status === 'completed' ? '✓ Selesai' : fmtClock(e.position_sec)}
+                        </Text>
+                      </View>
+                    ))}
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <Btn small ghost onPress={() => onPickContinue({
+                        series_id: it.series_id, provider: it.provider, series_url: it.series_url,
+                        title: it.title, image: it.image, ep_url: '', ep_title: it.last_ep_title,
+                        ep_index: det ? (det.episodes.filter(e => e.status === 'watching').pop()?.ep_index ?? 0) : 0,
+                        position_sec: it.last_position_sec, duration_sec: 0,
+                        updated_at: it.last_updated_at,
+                      })} icon={<Ic.playLg color={C.fg} size={16} />}>Lanjutkan</Btn>
+                      <Btn small ghost onPress={() => removeSeries(it.series_id)}>Hapus</Btn>
+                    </View>
+                  </View>
+                )}
+              </View>
+            )
+          })}
+          {hasMore && (
+            <Pressable onPress={() => load(items.length, true)} disabled={loadingMore} style={{ paddingVertical: 16, alignItems: 'center' }}>
+              <Text style={[s.hint, { color: C.primary2 }]}>{loadingMore ? 'Memuat…' : 'Muat lagi'}</Text>
+            </Pressable>
+          )}
+        </ScrollView>
+      )}
     </View>
   )
 }
