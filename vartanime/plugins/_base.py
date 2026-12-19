@@ -32,7 +32,8 @@ _ALLOWED_HOST_RE = (
   # Subdomains allowed (([\w-]+\.)*) — CDNs serve video from e.g.
   # video.gdplayer.to. Anchored so evil-gdplayer.to still fails.
   r'^(?:https?://(?:'
-  r'(?:[\w-]+\.)*otakudesu\.blog|(?:[\w-]+\.)*anoboy7\.com|'
+  r'(?:[\w-]+\.)*otakudesu\.(?:blog|la)|(?:[\w-]+\.)*anoboy7\.com|'
+  r'(?:[\w-]+\.)*blogger\.com|(?:[\w-]+\.)*googlevideo\.com|'
   r'graphql\.anilist\.co|'
   r'(?:[\w-]+\.)*pixeldrain\.com|(?:[\w-]+\.)*mega\.co\.nz|'
   r'(?:[\w-]+\.)*mega\.co\.nz|(?:[\w-]+\.)*mega\.nz|(?:[\w-]+\.)*dl\.xtwap\.top|'

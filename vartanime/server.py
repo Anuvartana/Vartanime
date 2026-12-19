@@ -21,7 +21,7 @@ from .downloads import (
 from . import discovery
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
-from .ext import gdrive, megaNZ, pdrain
+from .ext import blogger, gdrive, megaNZ, pdrain
 from .ext.megaNZ import _mega_fid
 from .plugins._base import HEADERS, http_stream, resolve_url
 
@@ -93,6 +93,9 @@ def _dl_worker(jid, server_url, title):
     elif 'gdrive' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg, scraper=gdrive.scrape)
+    elif 'blogger' in server_url.lower():
+      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
+                                            out=out, agg=agg, scraper=blogger.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
                                             out=out, agg=agg)
@@ -124,6 +127,9 @@ def _play_cache_worker(jid, server_url, label):
     elif 'gdrive' in label.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
                                             out=out, agg=agg, scraper=gdrive.scrape)
+    elif 'blogger' in label.lower() or 'blogger.com/video.g' in server_url.lower():
+      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                            out=out, agg=agg, scraper=blogger.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
@@ -324,6 +330,12 @@ class _Handler(BaseHTTPRequestHandler):
     try:
       url = body.get('server_url', '')
       label = body.get('label', '').lower()
+      # Blogger embed (otakudesu.la mirrors): token page → googlevideo URL.
+      if 'blogger' in label or 'blogger.com/video.g' in url.lower():
+        target = blogger.scrape(url)
+        if target:
+          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
+        return self._json(500, {'error': 'Gagal resolve stream Blogger.'})
       # Route by label (server name) + URL — mirrors the download routing.
       if 'mega' in label or 'mega' in url.lower():
         return self._play_mega_stream(url)
@@ -395,6 +407,10 @@ class _Handler(BaseHTTPRequestHandler):
       proxy_headers = {**proxy_headers,
                        'Referer': 'https://gdplayer.to/',
                        'Origin': 'https://gdplayer.to'}
+    if 'googlevideo.com' in url:
+      proxy_headers = {**proxy_headers,
+                       'Referer': 'https://youtube.googleapis.com/',
+                       'Origin': 'https://youtube.googleapis.com'}
     try:
       up = http_stream(url, timeout=45, headers=proxy_headers)
     except Exception as e:
