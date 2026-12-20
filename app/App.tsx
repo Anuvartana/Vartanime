@@ -492,6 +492,11 @@ function AppInner() {
 
       <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} themeName={themeName} onToggleTheme={toggleTheme} />
 
+      {desktop && (view === 'home' || view === 'list' || view === 'history') && (
+        <DesktopTabs view={view} homeTab={homeTab} onSwitchTab={switchTab}
+                     onPage={v => { if (v === 'home') goHome(); else { setView(v); scrollTop() } }} />
+      )}
+
       {view === 'list' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
           <AlphaGrid onPick={pickAnime} fullPage onBack={goHome} />
@@ -674,6 +679,38 @@ function HomeSubTabs({ active, onPick }: { active: HomeTab; onPick: (t: HomeTab)
         ))}
       </View>
     </ScrollView>
+  )
+}
+
+interface DesktopTabsProps {
+  view: ViewName
+  homeTab: HomeTab
+  onSwitchTab: (t: HomeTab) => void
+  onPage: (v: ViewName) => void
+}
+
+function DesktopTabs({ view, homeTab, onSwitchTab, onPage }: DesktopTabsProps) {
+  const { C, s } = useTheme()
+  const homeTabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini'], ['populer', 'Populer']]
+  const seg = (label: string, on: boolean, onPress: () => void) => (
+    <Pressable key={label} onPress={onPress} style={s.tab}
+               accessibilityRole="tab" accessibilityState={{ selected: on }}>
+      {on && <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.tabFill} />}
+      <Text style={on ? s.tabOnText : s.tabText}>{label}</Text>
+    </Pressable>
+  )
+  return (
+    <View style={{ borderBottomWidth: 1, borderBottomColor: C.border }}>
+      <View style={[s.wrap, { flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }]}>
+        <View style={s.tabsInner}>
+          {homeTabs.map(([k, label]) => seg(label, view === 'home' && homeTab === k, () => onSwitchTab(k)))}
+        </View>
+        <View style={[s.tabsInner, { marginLeft: 'auto' }]}>
+          {seg('Daftar Anime', view === 'list', () => onPage('list'))}
+          {seg('Riwayat Nonton', view === 'history', () => onPage('history'))}
+        </View>
+      </View>
+    </View>
   )
 }
 
