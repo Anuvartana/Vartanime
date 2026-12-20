@@ -67,6 +67,19 @@ export function createStyles(C: Theme) {
     alignItems: 'center', justifyContent: 'center',
   },
 
+  // ── Bottom nav (mobile) + sub-tabs ────────────────────
+  // ponytail: paddingBottom fixed, no safe-area dep — kalo gesture-bar HP
+  // nutupin label, sesuaikan di sini (Topbar pakai pola inset yg sama).
+  bottomNav: {
+    flexDirection: 'row', backgroundColor: C.bg,
+    borderTopWidth: 1, borderTopColor: C.border,
+    paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10,
+  },
+  bottomTab: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 4 },
+  bottomTabText: { fontFamily: F.bodyMed, fontSize: 11, color: C.muted },
+  bottomTabTextOn: { fontFamily: F.bodyMed, fontSize: 11, color: C.primary2 },
+  subTabs: { marginBottom: 16 },
+
   // ── Hero ──────────────────────────────────────────────
   hero: { minHeight: 480, justifyContent: 'center', overflow: 'hidden' },
   heroBackdrop: { ...StyleSheet.absoluteFill },
@@ -308,7 +321,7 @@ export function createStyles(C: Theme) {
     width: 16, height: 16, borderRadius: 8,
     borderWidth: 2, borderColor: C.card2, borderTopColor: C.primary2,
   },
-  jobToasts: { position: 'absolute', bottom: 16, left: 16, zIndex: 100, gap: 8 },
+  jobToasts: { position: 'absolute', bottom: 76, left: 16, zIndex: 100, gap: 8 },
   jobToast: {
     width: 280, paddingVertical: 12, paddingHorizontal: 14,
     backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: R.sm,

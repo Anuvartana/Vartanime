@@ -113,6 +113,7 @@ export default function App() {
 
 function AppInner() {
   const { C, s, name: themeName, toggle: toggleTheme } = useTheme()
+  const { desktop } = useBrk()
   const [fontsLoaded] = useFonts({
     Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold,
     Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold,
@@ -492,11 +493,11 @@ function AppInner() {
       <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} themeName={themeName} onToggleTheme={toggleTheme} />
 
       {view === 'list' ? (
-        <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12 }}>
+        <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
           <AlphaGrid onPick={pickAnime} fullPage onBack={goHome} />
         </View>
       ) : view === 'history' ? (
-        <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12 }}>
+        <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
           <HistoryView onPickContinue={pickContinue} onBack={goHome} />
         </View>
       ) : (
@@ -523,6 +524,10 @@ function AppInner() {
         )}
         {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'populer')} onNavigate={setView} />}
       </ScrollView>
+      )}
+
+      {!desktop && (view === 'home' || view === 'list' || view === 'history') && (
+        <BottomNav view={view} onNav={v => { if (v === 'home') goHome(); else { setView(v); scrollTop() } }} />
       )}
 
       {!!error && (
@@ -626,6 +631,49 @@ function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme }:
       </View>
       <SearchBox query={query} setQuery={setQuery} onSubmit={onSubmit} />
     </View>
+  )
+}
+
+interface BottomNavProps { view: ViewName; onNav: (v: ViewName) => void }
+
+function BottomNav({ view, onNav }: BottomNavProps) {
+  const { C, s } = useTheme()
+  const items = [
+    { k: 'home' as const, label: 'Beranda', Icon: Ic.home },
+    { k: 'list' as const, label: 'Daftar', Icon: Ic.star },
+    { k: 'history' as const, label: 'Riwayat', Icon: Ic.clock },
+  ]
+  return (
+    <View style={s.bottomNav}>
+      {items.map(({ k, label, Icon }) => {
+        const on = view === k
+        return (
+          <Pressable key={k} style={s.bottomTab} onPress={() => onNav(k)}
+                     accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}>
+            <Icon color={on ? C.primary2 : C.muted} size={20} />
+            <Text style={on ? s.bottomTabTextOn : s.bottomTabText}>{label}</Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
+function HomeSubTabs({ active, onPick }: { active: HomeTab; onPick: (t: HomeTab) => void }) {
+  const { C, s } = useTheme()
+  const tabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini'], ['populer', 'Populer']]
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.subTabs}>
+      <View style={s.tabsInner}>
+        {tabs.map(([k, label]) => (
+          <Pressable key={k} onPress={() => onPick(k)} style={s.tab}
+                     accessibilityRole="tab" accessibilityState={{ selected: active === k }}>
+            {active === k && <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.tabFill} />}
+            <Text style={active === k ? s.tabOnText : s.tabText}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </ScrollView>
   )
 }
 
@@ -759,6 +807,7 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
   if (homeTab === 'terbaru') {
     return (
       <View style={[s.wrap, s.pagePad]}>
+        {!desktop && <HomeSubTabs active={homeTab} onPick={onSwitchTab} />}
         <SectionTitle icon={<Ic.clock color={C.primary2} />}>Rilis Terbaru</SectionTitle>
         {genres.length > 1 && <GenreChips genres={genres} active={genre} onPick={onGenrePick} />}
         {genreLoading ? (
@@ -788,6 +837,7 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
   if (homeTab === 'musim') {
     return (
       <View style={[s.wrap, s.pagePad]}>
+        {!desktop && <HomeSubTabs active={homeTab} onPick={onSwitchTab} />}
         <SectionTitle icon={<Ic.flame color={C.primary2} />}>Musim Ini</SectionTitle>
         {!seasonal.length ? skeletonGrid : (
           <View style={gridStyle}>
@@ -801,6 +851,7 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
   if (homeTab === 'populer') {
     return (
       <View style={[s.wrap, s.pagePad]}>
+        {!desktop && <HomeSubTabs active={homeTab} onPick={onSwitchTab} />}
         <SectionTitle icon={<Ic.flame color={C.primary2} />}>Paling Populer</SectionTitle>
         {!top.length ? (
           <View style={{ marginTop: 16, gap: 12, alignItems: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -823,6 +874,7 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
       {hero.length > 0 && <Hero items={hero} onPick={onPick} />}
 
       <View style={[s.wrap, s.pagePad]}>
+        {!desktop && <HomeSubTabs active={homeTab} onPick={onSwitchTab} />}
         {continueItems.length > 0 && (
           <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />} step={railStep}>
             {continueItems.map(c => (
