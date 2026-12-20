@@ -1818,7 +1818,45 @@ function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: Progr
   // Flush terakhir pas unmount/pindah episode (VideoCore di-remount per ep_url).
   useEffect(() => () => { sendProgress(posRef.current, durRef.current) }, [sendProgress])
 
-  return <VideoView player={player} style={s.video} contentFit="contain" nativeControls />
+  // ponytail: fullscreenOptions.orientation='landscape' udah bikin native
+  // (Android FullscreenPlayerActivity / iOS AVPlayerViewController) langsung
+  // landscape pas user pencet tombol fullscreen — tanpa expo-screen-orientation.
+  // Web: onFullscreenEnter jalan SETELAH video udah fullscreen (browser
+  // native), jadi di sini cukup kunci orientation-nya aja — requestFullscreen
+  // ulang di dalam sini bakal ditolak / no-op. Chrome Android butuh
+  // fullscreen aktif dulu baru screen.orientation.lock boleh. Desktop
+  // (>= BRK) ditahan biar ga macem-macem di monitor. Gagal
+  // (permission/iOS Safari) = diam, fullscreen biasa tetap jalan.
+  const lockLandscapeWeb = useCallback(async () => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return
+    if (typeof window !== 'undefined' && window.innerWidth >= BRK) return
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const scr: any = typeof screen !== 'undefined' ? (screen as any).orientation : null
+      if (scr?.lock) await scr.lock('landscape').catch(() => {})
+    } catch { /* best-effort: fullscreen biasa tetap jalan */ }
+  }, [])
+
+  const unlockWeb = useCallback(async () => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const scr: any = typeof screen !== 'undefined' ? (screen as any).orientation : null
+      scr?.unlock?.()
+    } catch { /* best-effort */ }
+  }, [])
+
+  return (
+    <VideoView
+      player={player}
+      style={s.video}
+      contentFit="contain"
+      nativeControls
+      fullscreenOptions={{ enable: true, orientation: 'landscape' }}
+      onFullscreenEnter={lockLandscapeWeb}
+      onFullscreenExit={() => { void unlockWeb() }}
+    />
+  )
 }
 
 /* ── Jobs & footer ──────────────────────────────────────── */
