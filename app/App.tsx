@@ -1148,7 +1148,7 @@ interface GenreChipsProps {
 function GenreChips({ genres, active, onPick }: GenreChipsProps) {
   const { C, s } = useTheme()
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 0, flexGrow: 0, flexShrink: 0 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 16, marginBottom: 0, flexGrow: 0, flexShrink: 0 }}>
       <View style={s.chips}>
         {genres.map(g => (
           <Pressable key={g} onPress={() => onPick(g)} style={[s.chip, g === active && { boxShadow: '0 4px 16px rgba(2,132,199,0.4)' }]}
