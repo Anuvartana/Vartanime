@@ -401,10 +401,12 @@ function AppInner() {
     }).catch(() => {})
   }
 
-  // Klik kartu "Lanjutkan Nonton": buka detail anime dari provider-nya,
-  // lalu langsung putar episode terakhir yang ditonton (resume seek
-  // dikerjain VideoCore). Kalau index episodenya udah nggak valid di list
-  // provider (slug berubah dsb), buka detail aja — badge yang nunjukin.
+  // Klik kartu "Lanjutkan Nonton" / tombol episode di Riwayat: buka detail
+  // anime dari provider-nya, lalu langsung putar episode terpilih bila
+  // ep_index valid (resume seek dikerjain VideoCore). ep_index < 0 = cuma
+  // buka halaman detail (tombol "Buka Anime"), tanpa autoplay. Kalau index
+  // episodenya udah nggak valid di list provider (slug berubah dsb), buka
+  // detail aja — badge yang nunjukin.
   const pickContinue = async (it: import('./src/api').ContinueItem) => {
     setBusy('Melanjutkan...')
     try {
@@ -426,6 +428,9 @@ function AppInner() {
     } catch (err) { setError(eMsg(err)) }
     finally { setBusy('') }
   }
+
+  // "Buka Anime" di Riwayat: buka halaman detail aja, tanpa autoplay.
+  const openFromHistory = (it: import('./src/api').ContinueItem) => pickContinue({ ...it, ep_index: -1, position_sec: 0 })
 
   // Rakit konteks history buat episode yang lagi diputar — identitasnya
   // series_url+ep_url provider (stabil lintas jalur buka anime).
@@ -515,7 +520,7 @@ function AppInner() {
         </View>
       ) : view === 'history' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
-          <HistoryView onPickContinue={pickContinue} onBack={goHome} />
+          <HistoryView onPickContinue={pickContinue} onOpenAnime={openFromHistory} onBack={goHome} />
         </View>
       ) : (
       <ScrollView ref={scrollRef} style={s.scroll} keyboardShouldPersistTaps="handled"
@@ -1962,6 +1967,7 @@ function Footer({ onJump, onNavigate }: FooterProps) {
 
 interface HistoryViewProps {
   onPickContinue: (it: import('./src/api').ContinueItem) => void
+  onOpenAnime: (it: import('./src/api').ContinueItem) => void
   onBack: () => void
 }
 
@@ -1970,7 +1976,7 @@ type HistDetail = {
   episodes: import('./src/api').EpisodeProgress[]
 }
 
-function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
+function HistoryView({ onPickContinue, onOpenAnime, onBack }: HistoryViewProps) {
   const { C, s } = useTheme()
   const [items, setItems] = useState<import('./src/api').HistorySeries[]>([])
   const [loading, setLoading] = useState(true)
@@ -1978,6 +1984,7 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
   const [hasMore, setHasMore] = useState(false)
   const [openId, setOpenId] = useState<number | null>(null)
   const [details, setDetails] = useState<Record<number, HistDetail | null>>({})
+  const [confirmDelete, setConfirmDelete] = useState<import('./src/api').HistorySeries | null>(null)
   const PAGE = 20
 
   const load = useCallback((offset: number, append: boolean) => {
@@ -2064,7 +2071,14 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
                         </Text>
                       </View>
                     ))}
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                      <Btn small ghost onPress={() => onOpenAnime({
+                        series_id: it.series_id, provider: it.provider, series_url: it.series_url,
+                        title: it.title, image: it.image, ep_url: '', ep_title: it.last_ep_title,
+                        ep_index: -1,
+                        position_sec: 0, duration_sec: 0,
+                        updated_at: it.last_updated_at,
+                      })}>Buka Anime</Btn>
                       <Btn small ghost onPress={() => onPickContinue({
                         series_id: it.series_id, provider: it.provider, series_url: it.series_url,
                         title: it.title, image: it.image, ep_url: '', ep_title: it.last_ep_title,
@@ -2072,7 +2086,23 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
                         position_sec: it.last_position_sec, duration_sec: 0,
                         updated_at: it.last_updated_at,
                       })} icon={<Ic.playLg color={C.fg} size={16} />}>Lanjutkan</Btn>
-                      <Btn small ghost onPress={() => removeSeries(it.series_id)}>Hapus</Btn>
+                      {(() => {
+                        const watching = det ? det.episodes.filter(e => e.status === 'watching').pop() : undefined
+                        const nextIdx = watching ? watching.ep_index + 1 : -1
+                        const nextEp = det && nextIdx >= 0 ? det.episodes.find(e => e.ep_index === nextIdx) : undefined
+                        if (!nextEp) return null
+                        return (
+                          <Btn small ghost onPress={() => onPickContinue({
+                            series_id: it.series_id, provider: it.provider, series_url: it.series_url,
+                            title: it.title, image: it.image, ep_url: nextEp.ep_url, ep_title: nextEp.ep_title,
+                            ep_index: nextEp.ep_index,
+                            position_sec: 0, duration_sec: 0,
+                            updated_at: it.last_updated_at,
+                          })} icon={<Ic.playLg color={C.fg} size={16} />}>{`Episode ${nextEp.ep_index + 1} Berikutnya`}</Btn>
+                        )
+                      })()}
+                      <View style={{ flex: 1 }} />
+                      <Btn small ghost onPress={() => setConfirmDelete(it)} style={{ backgroundColor: C.danger, borderColor: C.danger }}>Hapus</Btn>
                     </View>
                   </View>
                 )}
@@ -2085,6 +2115,22 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
             </Pressable>
           )}
         </ScrollView>
+      )}
+      {confirmDelete && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setConfirmDelete(null)}>
+          <Pressable style={s.modalOverlay} onPress={() => setConfirmDelete(null)}>
+            <Pressable style={s.modalCard} onPress={() => {}}>
+              <Text style={s.optsTitle}>Hapus riwayat?</Text>
+              <Text style={[s.hint, { marginTop: 8, marginBottom: 20 }]}>
+                Riwayat "{confirmDelete.title}" akan dihapus permanen — posisi nonton terakhir, episode selesai, dan episode berjalan ikut hilang. Tindakan ini tidak bisa dibatalkan.
+              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+                <Btn small ghost onPress={() => setConfirmDelete(null)}>Batal</Btn>
+                <Btn small ghost onPress={() => { const sid = confirmDelete.series_id; setConfirmDelete(null); removeSeries(sid) }} style={{ backgroundColor: C.danger, borderColor: C.danger }}>Ya, Hapus</Btn>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
       )}
     </View>
   )
