@@ -61,7 +61,7 @@ function initialTheme(os: string | null | undefined): ThemeName {
 }
 
 type ViewName = 'home' | 'anime' | 'player' | 'list' | 'history'
-type HomeTab = 'beranda' | 'terbaru' | 'musim' | 'populer'
+type HomeTab = 'beranda' | 'terbaru' | 'musim'
 
 interface AnimeState {
   item: Item | null
@@ -118,7 +118,6 @@ function AppInner() {
     Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold,
     Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold,
   })
-  const [top, setTop] = useState<Item[]>([])
   const [hero, setHero] = useState<Item[]>([])
   const [continueItems, setContinueItems] = useState<import('./src/api').ContinueItem[]>([])
   const [seasonal, setSeasonal] = useState<Item[]>([])
@@ -156,7 +155,6 @@ function AppInner() {
 
   useEffect(() => {
     let alive = true
-    api.discover('top').then(r => alive && setTop(r.items ?? [])).catch(() => {})
     api.discover('hero').then(r => alive && setHero(r.items ?? [])).catch(() => {})
     api.discover('season').then(r => alive && setSeasonal(r.items ?? [])).catch(() => {})
     api.discover('latest').then(r => alive && setLatest(r.items ?? [])).catch(() => {})
@@ -509,7 +507,7 @@ function AppInner() {
       <ScrollView ref={scrollRef} style={s.scroll} keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}>
         {view === 'home' && (
-          <HomeView top={top} hero={hero} seasonal={seasonal} latest={latest}
+          <HomeView hero={hero} seasonal={seasonal} latest={latest}
                     continueItems={continueItems} onContinuePick={pickContinue}
                     genres={genres} genre={genre} onGenrePick={pickGenre}
                     genreItems={genreItems} genreLoading={genreLoading}
@@ -527,7 +525,7 @@ function AppInner() {
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx} />
         )}
-        {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'populer')} onNavigate={setView} />}
+        {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'beranda')} onNavigate={setView} />}
       </ScrollView>
       )}
 
@@ -666,7 +664,7 @@ function BottomNav({ view, onNav }: BottomNavProps) {
 
 function HomeSubTabs({ active, onPick }: { active: HomeTab; onPick: (t: HomeTab) => void }) {
   const { C, s } = useTheme()
-  const tabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini'], ['populer', 'Populer']]
+  const tabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini']]
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.subTabs}>
       <View style={s.tabsInner}>
@@ -691,7 +689,7 @@ interface DesktopTabsProps {
 
 function DesktopTabs({ view, homeTab, onSwitchTab, onPage }: DesktopTabsProps) {
   const { C, s } = useTheme()
-  const homeTabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini'], ['populer', 'Populer']]
+  const homeTabs: [HomeTab, string][] = [['beranda', 'Beranda'], ['terbaru', 'Terbaru'], ['musim', 'Musim Ini']]
   const seg = (label: string, on: boolean, onPress: () => void) => (
     <Pressable key={label} onPress={onPress} style={s.tab}
                accessibilityRole="tab" accessibilityState={{ selected: on }}>
@@ -701,11 +699,11 @@ function DesktopTabs({ view, homeTab, onSwitchTab, onPage }: DesktopTabsProps) {
   )
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: C.border }}>
-      <View style={[s.wrap, { flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }]}>
+      <View style={[s.wrap, { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 }]}>
         <View style={s.tabsInner}>
           {homeTabs.map(([k, label]) => seg(label, view === 'home' && homeTab === k, () => onSwitchTab(k)))}
         </View>
-        <View style={[s.tabsInner, { marginLeft: 'auto' }]}>
+        <View style={s.tabsInner}>
           {seg('Daftar Anime', view === 'list', () => onPage('list'))}
           {seg('Riwayat Nonton', view === 'history', () => onPage('history'))}
         </View>
@@ -771,7 +769,6 @@ function gridLayout(width: number) {
 }
 
 interface HomeViewProps {
-  top: Item[]
   hero: Item[]
   seasonal: Item[]
   latest: Item[] | null
@@ -791,7 +788,7 @@ interface HomeViewProps {
   scrollRef: RefObject<ScrollView | null>
 }
 
-function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, homeTab, onSwitchTab, onPick, scrollRef }: HomeViewProps) {
+function HomeView({ hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, homeTab, onSwitchTab, onPick, scrollRef }: HomeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   // grid + rail sizing bareng: mobile kartu 110px/115px, desktop tetap 165px rail
@@ -879,26 +876,6 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
         {!seasonal.length ? skeletonGrid : (
           <View style={gridStyle}>
             {seasonal.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: gridCard.width }} meta={scoreMeta(it)} />)}
-          </View>
-        )}
-      </View>
-    )
-  }
-
-  if (homeTab === 'populer') {
-    return (
-      <View style={[s.wrap, s.pagePad]}>
-        {!desktop && <HomeSubTabs active={homeTab} onPick={onSwitchTab} />}
-        <SectionTitle icon={<Ic.flame color={C.primary2} />}>Paling Populer</SectionTitle>
-        {!top.length ? (
-          <View style={{ marginTop: 16, gap: 12, alignItems: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            {Array.from({ length: 5 }, (_, i) => (
-              <Shimmer key={i} delay={i * 60}><View style={[s.card, { width: '100%', maxWidth: 560, height: 108, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }]} /></Shimmer>
-            ))}
-          </View>
-        ) : (
-          <View style={{ marginTop: 16, gap: 12, alignItems: 'center' }}>
-            {top.slice(0, 10).map((it, i) => <RankCard key={it.id} item={it} i={i} onPick={onPick} style={{ width: '100%', maxWidth: 560 }} />)}
           </View>
         )}
       </View>
@@ -1361,42 +1338,6 @@ function SkeletonRail({ n, cardW }: SkeletonRailProps) {
         </View>
       ))}
     </View>
-  )
-}
-
-interface RankCardProps {
-  item: Item
-  i: number
-  onPick: (item: Item) => void
-  style?: StyleProp<ViewStyle>
-}
-
-function RankCard({ item, i, onPick, style }: RankCardProps) {
-  const { C, s } = useTheme()
-  const [hovered, setHovered] = useState(false)
-  return (
-    <Pressable style={({ pressed }) => [s.rankCard, style, Platform.OS === 'web' && ({ transition: 'transform 0.2s ease' } as unknown as ViewStyle), (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
-               onPress={() => onPick(item)}
-               onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}>
-      <GradText style={s.popRank} size={26} center colors={[C.primary2, C.accent]} horizontal={false}>
-        {String(i + 1).padStart(2, '0')}
-      </GradText>
-      <View style={s.popPoster}>
-        <Poster item={item} style={{ width: 64, height: 88, borderRadius: 10 }}>
-          <View style={s.popPlay}><Ic.play color={C.white} size={16} /></View>
-        </Poster>
-      </View>
-      <View style={s.popBody}>
-        <Text style={s.popTitle} numberOfLines={1}>{item.title}</Text>
-        {(item.ep || (item.genres || item.genre || []).length > 0) && (
-          <Text style={s.popMeta}>
-            {[item.ep ? `${item.ep} episode` : '', (item.genres || item.genre || []).slice(0, 2).join(' · '),
-              item.score ? `★ ${item.score}` : ''].filter(Boolean).join(' · ')}
-          </Text>
-        )}
-      </View>
-      <View style={s.popGo}><Ic.chev color={C.muted} size={18} /></View>
-    </Pressable>
   )
 }
 
@@ -1930,7 +1871,7 @@ function Footer({ onJump, onNavigate }: FooterProps) {
         <View style={[s.footerCol, desktop && { flex: 1 }]}>
           <Text style={s.footerTitle}>Jelajah</Text>
           {[
-            ['Rilis Terbaru', 'latest'], ['Paling Populer', 'popular'],
+            ['Rilis Terbaru', 'latest'], ['Musim Ini', 'season'],
           ].map(([text, key]) => (
             <Pressable key={key} onPress={() => onJump(key)}>
               <Text style={s.footerLinkText}>{text}</Text>
