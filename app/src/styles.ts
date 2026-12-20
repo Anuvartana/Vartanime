@@ -132,16 +132,6 @@ export function createStyles(C: Theme) {
   railBtnText: { fontFamily: F.body, fontSize: 20, color: C.fgDim, lineHeight: 24 },
   railBtnDisabled: { opacity: 0.35 },
 
-  // ── Stats ─────────────────────────────────────────────
-  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginBottom: 56 },
-  statCard: {
-    paddingVertical: 18, paddingHorizontal: 22,
-    backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.lg,
-    gap: 2, overflow: 'hidden',
-  },
-  statNum: { fontFamily: F.head, fontSize: 26, color: C.fg },
-  statLabel: { fontFamily: F.body, fontSize: 13, color: C.muted },
-
   // ── Section ───────────────────────────────────────────
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
   sectionTitle: {
@@ -188,7 +178,6 @@ export function createStyles(C: Theme) {
   // ── Rail ──────────────────────────────────────────────
   rail: { paddingVertical: 4, paddingBottom: 12, gap: 18 },
   railCard: { width: 165 },
-  railRank: { width: 340 },
 
   // ── Rank card ─────────────────────────────────────────
   rankCard: {

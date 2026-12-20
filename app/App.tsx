@@ -499,7 +499,7 @@ function AppInner() {
 
       {view === 'list' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
-          <AlphaGrid onPick={pickAnime} fullPage onBack={goHome} />
+          <AlphaGrid onPick={pickAnime} onBack={goHome} />
         </View>
       ) : view === 'history' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
@@ -950,18 +950,17 @@ interface RailProps {
   icon: ReactNode
   toolbar?: ReactNode
   children: ReactNode
-  wide?: boolean
   step?: number
 }
 
-function Rail({ title, icon, toolbar, children, wide, step: stepProp }: RailProps) {
+function Rail({ title, icon, toolbar, children, step: stepProp }: RailProps) {
   const { s } = useTheme()
   const { desktop } = useBrk()
   const scroll = useRef<ScrollView>(null)
   const xRef = useRef(0)
   const [canLeft, setCanLeft] = useState(false)
   const [canRight, setCanRight] = useState(true)
-  const step = wide ? 360 : (stepProp ?? 200)
+  const step = stepProp ?? 200
 
   const evalArrows = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = e.nativeEvent.contentOffset.x
@@ -1177,12 +1176,10 @@ const SORT_MODES = [
 
 interface AlphaGridProps {
   onPick: (item: Item) => void
-  fullPage?: boolean
-  onOpenList?: () => void
   onBack?: () => void
 }
 
-function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
+function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
   const { C, s } = useTheme()
   const { width } = useBrk()
   const [sort, setSort] = useState('popular')
@@ -1194,11 +1191,10 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
   const scrollRef2 = useRef<ScrollView>(null)
 
   const PAGE_SIZE = 50
-  const ROWS = 3
 
   // grid sizing bareng HomeView (gridLayout)
-  const { gap, cols, cardW } = gridLayout(width)
-  const gridStyle = [s.grid, { columnGap: gap, rowGap: gap, marginTop: fullPage ? 0 : 16 }]
+  const { gap, cardW } = gridLayout(width)
+  const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
 
   // Reset on sort change
   useEffect(() => {
@@ -1229,14 +1225,9 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
 
   const loadMore = () => { if (hasMore && !loadingMore && !loading) setPage(p => p + 1) }
 
-  // Collapsed height: 3 rows
-  const rowH = cardW * 1.5 + gap + 32 // poster aspect 2:3 + body text + gap
-  const maxH = rowH * ROWS
-  const showFade = maxH > 0 && items.length > cols * ROWS
-
   const sortChips = (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }}>
-      <View style={[s.chips, fullPage && { marginBottom: 8 }]}>
+      <View style={[s.chips, { marginBottom: 8 }]}>
         {SORT_MODES.map(m => (
           <Pressable key={m.key} onPress={() => setSort(m.key)}
                      style={[s.chip, m.key === sort && { boxShadow: '0 4px 16px rgba(2,132,199,0.4)' }]}
@@ -1253,7 +1244,7 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
 
   if (loading) {
     return (
-      <View style={{ marginTop: fullPage ? 0 : 56 }}>
+      <View>
         <SectionTitle icon={<Ic.star color={C.primary2} />}>Daftar Anime</SectionTitle>
         {sortChips}
         <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -1266,7 +1257,7 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
 
   if (!items.length) {
     return (
-      <View style={{ marginTop: fullPage ? 0 : 56 }}>
+      <View>
         <SectionTitle icon={<Ic.star color={C.primary2} />}>Daftar Anime</SectionTitle>
         {sortChips}
         <Text style={[s.hint, s.hintCenter]}>Tidak ada data.</Text>
@@ -1275,51 +1266,25 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
   }
 
   // Full page: header outside scroll, chips+grid inside scroll
-  if (fullPage) {
-    return (
-      <View style={{ flex: 1 }}>
-        {/* Header: back + title in one row */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-          {onBack && (
-            <Pressable onPress={onBack} hitSlop={8} style={{ padding: 4 }}>
-              <Ic.back color={C.fgDim} size={20} />
-            </Pressable>
-          )}
-          <Ic.star color={C.primary2} size={18} />
-          <Text style={s.sectionTitle}>Daftar Anime</Text>
-        </View>
-        {sortChips}
-        <ScrollView ref={scrollRef2} style={{ flex: 1 }} showsVerticalScrollIndicator={false}
-                    onScroll={e => {
-                      const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
-                      if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 300) loadMore()
-                    }}
-                    scrollEventThrottle={200}>
-          <View style={gridStyle}>
-            {items.map((it, i) => (
-              <Card key={it.id} item={it} i={i} onPick={onPick}
-                    style={{ width: cardW }}
-                    meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />
-            ))}
-          </View>
-          {loadingMore && (
-            <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 24 }]}>
-              <Spinner />
-            </View>
-          )}
-        </ScrollView>
-      </View>
-    )
-  }
-
-  // Home: collapsed grid, Lihat Semua selalu ada -> full page
   return (
-    <View style={{ marginTop: 56 }}>
-      <View style={s.sectionHead}>
-        <SectionTitle icon={<Ic.star color={C.primary2} />}>Daftar Anime</SectionTitle>
+    <View style={{ flex: 1 }}>
+      {/* Header: back + title in one row */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+        {onBack && (
+          <Pressable onPress={onBack} hitSlop={8} style={{ padding: 4 }}>
+            <Ic.back color={C.fgDim} size={20} />
+          </Pressable>
+        )}
+        <Ic.star color={C.primary2} size={18} />
+        <Text style={s.sectionTitle}>Daftar Anime</Text>
       </View>
       {sortChips}
-      <View style={[{ maxHeight: maxH || undefined, overflow: 'hidden' }]}>
+      <ScrollView ref={scrollRef2} style={{ flex: 1 }} showsVerticalScrollIndicator={false}
+                  onScroll={e => {
+                    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
+                    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 300) loadMore()
+                  }}
+                  scrollEventThrottle={200}>
         <View style={gridStyle}>
           {items.map((it, i) => (
             <Card key={it.id} item={it} i={i} onPick={onPick}
@@ -1327,20 +1292,12 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
                   meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />
           ))}
         </View>
-      </View>
-      {showFade && (
-        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 80,
-                       backgroundColor: 'rgba(6,38,53,0)', // transparent placeholder
-                       // Linear gradient approximation via overlapping views
-                       pointerEvents: 'none' }}>
-          <LinearGradient colors={['transparent', C.bg]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
-        </View>
-      )}
-      {!loadingMore && hasMore && items.length >= cols * ROWS && (
-        <Pressable onPress={onOpenList} style={[s.hintCenter, { paddingVertical: 16 }]}>
-          <Text style={[s.hint, { color: C.primary2, textAlign: 'center' }]}>Lihat Semua →</Text>
-        </Pressable>
-      )}
+        {loadingMore && (
+          <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 24 }]}>
+            <Spinner />
+          </View>
+        )}
+      </ScrollView>
     </View>
   )
 }
@@ -1389,16 +1346,15 @@ function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps)
 
 interface SkeletonRailProps {
   n: number
-  wide?: boolean
   cardW?: number
 }
 
-function SkeletonRail({ n, wide, cardW }: SkeletonRailProps) {
+function SkeletonRail({ n, cardW }: SkeletonRailProps) {
   const { s } = useTheme()
   return (
     <View style={[s.rail, { flexDirection: 'row' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {Array.from({ length: n }, (_, i) => (
-        <View key={i} style={cardW ? { width: cardW } : (wide ? s.railRank : s.railCard)}>
+        <View key={i} style={cardW ? { width: cardW } : s.railCard}>
           <Shimmer><View style={s.skeletonPoster} /></Shimmer>
           <Shimmer delay={i * 60}><View style={s.skeletonLine} /></Shimmer>
           <Shimmer delay={i * 60}><View style={[s.skeletonLine, s.skeletonLineShort]} /></Shimmer>
