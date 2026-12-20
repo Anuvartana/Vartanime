@@ -19,3 +19,8 @@ Source = "https://github.com/Anuvartana/Vartanime"
 
 [tool.setuptools.packages.find]
 include = ["vartanime", "vartanime.*"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

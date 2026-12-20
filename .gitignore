@@ -32,8 +32,9 @@ AGENTS.md
 .codegraph.json
 .hermes/
 
-# test
-tests/
+# test — pytest cache/box only (tests/ itself is tracked again)
+.pytest_cache/
+__pycache__/
 
 # watch history DB (runtime: ~/.vartanime/history.db — jaga-jaga kalau HOME
 # ngarah ke repo dir, file ini nggak boleh pernah masuk git)
