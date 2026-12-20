@@ -21,7 +21,8 @@ import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
 import type { Theme, ThemeName } from './src/theme'
-import { createStyles } from './src/styles'
+import { createStyles, computeUi } from './src/styles'
+import type { UiScale } from './src/styles'
 
 const HERO_MS = 6000
 const BRK = 900 // breakpoint web @media (max-width: 900px)
@@ -50,7 +51,7 @@ const useBrk = () => useContext(Brk)
 
 // Tema aktif: palet + stylesheet per-tema + toggle. Default dark (palet lama).
 interface ThemeCtxVal { name: ThemeName; C: Theme; s: ReturnType<typeof createStyles>; toggle: () => void }
-const ThemeCtx = createContext<ThemeCtxVal>({ name: 'dark', C: themes.dark, s: createStyles(themes.dark), toggle: () => {} })
+const ThemeCtx = createContext<ThemeCtxVal>({ name: 'dark', C: themes.dark, s: createStyles(themes.dark, computeUi(390, false)), toggle: () => {} })
 const useTheme = () => useContext(ThemeCtx)
 
 // Pilihan tersimpan menang; belum ada -> ikuti skema warna OS/browser. useColorScheme bisa null.
@@ -86,7 +87,19 @@ interface ProgressCtx {
   ep_index: number
 }
 
-const styleCache: Record<ThemeName, ReturnType<typeof createStyles>> = { dark: createStyles(themes.dark), light: createStyles(themes.light) }
+// Stylesheet dibangun per-tema + per-bucket lebar (dibulatkan 10px) — skala
+// UI ngikutin lebar layar, bukan fixed pixel. Bucket kasar biar resize/
+// rotasi nggak rebuild stylesheet tiap piksel.
+const styleCache = new Map<string, ReturnType<typeof createStyles>>()
+function stylesFor(name: ThemeName, width: number, desktop: boolean) {
+  const key = `${name}@${Math.round(width / 10) * 10}`
+  let sh = styleCache.get(key)
+  if (!sh) {
+    sh = createStyles(themes[name], computeUi(width, desktop))
+    styleCache.set(key, sh)
+  }
+  return sh
+}
 
 export default function App() {
   const { width } = useWindowDimensions()
@@ -101,7 +114,8 @@ export default function App() {
     return next
   }), [])
   const C = themes[themeName]
-  const value = useMemo<ThemeCtxVal>(() => ({ name: themeName, C, s: styleCache[themeName], toggle }), [themeName, C, toggle])
+  const s = useMemo(() => stylesFor(themeName, width, width >= BRK), [themeName, width])
+  const value = useMemo<ThemeCtxVal>(() => ({ name: themeName, C, s, toggle }), [themeName, C, s, toggle])
   return (
     <ThemeCtx.Provider value={value}>
       <Brk.Provider value={{ desktop: width >= BRK, width }}>
@@ -762,7 +776,7 @@ function gridLayout(width: number) {
   const cw = Math.min(width, 1200) - 40
   const gap = width <= 480 ? 10 : 18
   const min = width <= 480 ? 100 : 160
-  const cols = Math.max(2, Math.floor((cw + gap) / (min + gap)))
+  const cols = width <= 480 ? (cw >= 300 ? 3 : 2) : Math.max(2, Math.floor((cw + gap) / (min + gap)))
   return { cw, gap, cols, cardW: (cw - gap * (cols - 1)) / cols }
 }
 
@@ -793,8 +807,8 @@ function HomeView({ hero, seasonal, latest, continueItems, onContinuePick, genre
   const { gap, cardW: gridW } = gridLayout(width)
   const gridCard = { width: gridW }
   const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
-  const railW = desktop ? 165 : 115
-  const railStep = desktop ? 183 : 133
+  const railW = desktop ? 165 : Math.min(180, Math.max(96, width * 0.29))
+  const railStep = desktop ? 183 : Math.round(railW + 18)
 
   if (searching) {
     return (
@@ -989,11 +1003,14 @@ function Hero({ items, onPick }: HeroProps) {
   const it = slides[idx]
   const scale = useRef(new Animated.Value(1.06)).current
   const fill = useRef(new Animated.Value(0)).current
-  // clamp() web: title 2.2–3.6rem (5.5vw), cover 150–230 (22vw) desktop / 120–180 (28vw) mobile, gap 20–56 (4vw)
-  const titleSize = Math.min(57.6, Math.max(35.2, width * 0.055))
+  // Ukuran hero proporsional thd lebar layar (mobile: cover ~26% viewport,
+  // judul ~7.5% viewport) — bukan fixed pixel. Desktop tetap clamp web lama.
+  const titleSize = desktop
+    ? Math.min(57.6, Math.max(35.2, width * 0.055))
+    : Math.min(40, Math.max(24, width * 0.075))
   const coverW = desktop
     ? Math.min(230, Math.max(150, width * 0.22))
-    : Math.min(180, Math.max(120, width * 0.28))
+    : Math.min(180, Math.max(96, width * 0.26))
   const gap = Math.min(56, Math.max(20, width * 0.04))
 
   useEffect(() => {

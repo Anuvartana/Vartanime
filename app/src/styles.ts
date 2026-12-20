@@ -6,13 +6,52 @@ import type { TextStyle } from 'react-native'
 import type { Theme } from './theme'
 import { R, F } from './theme'
 
-export function createStyles(C: Theme) {
+// Skala UI berbasis lebar layar — semua ukuran elemen proporsional thd
+// viewport, bukan fixed pixel. Di desktop (>=900) skala jenuh di 1.25 biar
+// elemen nggak raksasa di monitor lebar; di HP 360 skala 0.92.
+export interface UiScale {
+  /** faktor skala umum (padding/font/icon) */
+  k: number
+  /** lebar konten efektif (wrap max 1200 dikurangi padding 40) */
+  cw: number
+  /** lebar kartu rail — ~29% viewport, clamp 96..180 */
+  railW: number
+  /** lebar kartu grid — hasil gridLayout */
+  gridW: number
+  /** gap grid */
+  gridGap: number
+  /** lebar cover hero (mobile ~26% viewport) */
+  heroCoverW: number
+  /** fontSize judul hero */
+  heroTitle: number
+}
+
+export function computeUi(width: number, desktop: boolean): UiScale {
+  const vw = Math.max(width, 1)
+  const cw = Math.min(vw, 1200) - 40
+  const k = desktop ? 1.25 : Math.min(1.08, Math.max(0.85, vw / 390))
+  const gridGap = vw <= 480 ? 10 : 18
+  const minCard = vw <= 480 ? 100 : 160
+  const cols = vw <= 480 ? (cw >= 300 ? 3 : 2) : Math.max(2, Math.floor((cw + gridGap) / (minCard + gridGap)))
+  const gridW = (cw - gridGap * (cols - 1)) / cols
+  const railW = desktop ? 165 : Math.min(180, Math.max(96, vw * 0.29))
+  const heroCoverW = desktop
+    ? Math.min(230, Math.max(150, vw * 0.22))
+    : Math.min(180, Math.max(96, vw * 0.26))
+  const heroTitle = desktop
+    ? Math.min(57.6, Math.max(35.2, vw * 0.055))
+    : Math.min(40, Math.max(24, vw * 0.075))
+  return { k, cw, railW, gridW, gridGap, heroCoverW, heroTitle }
+}
+
+export function createStyles(C: Theme, ui: UiScale) {
+  const k = ui.k
   return StyleSheet.create({
   // ── Root ──────────────────────────────────────────────
   app: { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
 
-  wrap: { paddingHorizontal: 20, width: '100%', maxWidth: 1200, alignSelf: 'center' },
+  wrap: { paddingHorizontal: Math.round(20 * k), width: '100%', maxWidth: 1200, alignSelf: 'center' },
   pagePad: { paddingTop: 28, paddingBottom: 64 },
 
   // ── Topbar (sticky → fixed di atas ScrollView) ────────
@@ -20,8 +59,8 @@ export function createStyles(C: Theme) {
     backgroundColor: C.bg,
     borderBottomWidth: 1,
     borderBottomColor: C.border,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: Math.round(20 * k),
+    paddingVertical: Math.round(10 * k),
     gap: 10,
   },
   topbarInner: {
@@ -81,7 +120,7 @@ export function createStyles(C: Theme) {
   subTabs: { marginBottom: 16 },
 
   // ── Hero ──────────────────────────────────────────────
-  hero: { minHeight: 480, justifyContent: 'center', overflow: 'hidden' },
+  hero: { minHeight: Math.round(480 * k), justifyContent: 'center', overflow: 'hidden' },
   heroBackdrop: { ...StyleSheet.absoluteFill },
   heroBg: { width: '100%', height: '100%' },
   heroVeilH: { ...StyleSheet.absoluteFill },
@@ -89,7 +128,7 @@ export function createStyles(C: Theme) {
   heroContent: {
     flexDirection: 'row', alignItems: 'flex-end',
     width: '100%', maxWidth: 1080, alignSelf: 'center',
-    paddingHorizontal: 20, paddingTop: 48, paddingBottom: 88,
+    paddingHorizontal: Math.round(20 * k), paddingTop: Math.round(48 * k), paddingBottom: Math.round(88 * k),
   },
   heroText: { flex: 1 },
   heroChip: {
@@ -99,7 +138,7 @@ export function createStyles(C: Theme) {
   },
   heroChipDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.green, boxShadow: '0 0 8px rgba(34,197,94,1)' },
   heroChipText: { fontFamily: F.bodySemibold, fontSize: 12, letterSpacing: 1, textTransform: 'uppercase', color: C.primary2 },
-  heroTitle: { fontFamily: F.head, fontSize: 36, lineHeight: 40, letterSpacing: -0.5, color: C.fg, marginTop: 16, marginBottom: 12 },
+  heroTitle: { fontFamily: F.head, fontSize: ui.heroTitle, lineHeight: 40, letterSpacing: -0.5, color: C.fg, marginTop: 16, marginBottom: 12 },
   heroSynopsis: { fontFamily: F.body, fontSize: 14, lineHeight: 21, color: C.fgDim, marginBottom: 24, maxWidth: '100%' },
   heroActions: { flexDirection: 'row', gap: 12, flexWrap: 'wrap' },
   heroCover: {
@@ -177,16 +216,16 @@ export function createStyles(C: Theme) {
 
   // ── Rail ──────────────────────────────────────────────
   rail: { paddingVertical: 4, paddingBottom: 12, gap: 18 },
-  railCard: { width: 165 },
+  railCard: { width: Math.round(ui.railW) },
 
   // ── Rank card ─────────────────────────────────────────
   rankCard: {
-    width: 340,
+    width: '100%',
     flexDirection: 'row', alignItems: 'center', gap: 14, padding: 10,
     backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.lg,
   },
   popRank: { width: 40, textAlign: 'center' },
-  popPoster: { width: 64, height: 88, position: 'relative' },
+  popPoster: { width: Math.round(ui.railW * 0.39), height: Math.round(ui.railW * 0.53), position: 'relative' },
   popPlay: {
     position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
     alignItems: 'center', justifyContent: 'center',
@@ -212,14 +251,14 @@ export function createStyles(C: Theme) {
   },
   detailPosterWrap: { alignItems: 'center' },
   detailPoster: {
-    width: '100%', maxWidth: 240, aspectRatio: 2 / 3, borderRadius: R.lg, overflow: 'hidden',
+    width: '100%', maxWidth: Math.min(240, Math.max(150, ui.cw * 0.55)), aspectRatio: 2 / 3, borderRadius: R.lg, overflow: 'hidden',
     borderWidth: 1, borderColor: C.border,
     boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
     elevation: 10,
   },
   detailPosterPh: { alignItems: 'center', justifyContent: 'center' },
   detailPhText: { fontFamily: F.head, fontSize: 28, color: C.muted },
-  detailTitle: { fontFamily: F.head, fontSize: 26, lineHeight: 32, letterSpacing: -0.4, color: C.fg, marginTop: 14, marginBottom: 10 },
+  detailTitle: { fontFamily: F.head, fontSize: Math.max(20, Math.round(ui.heroTitle * 0.72)), lineHeight: 32, letterSpacing: -0.4, color: C.fg, marginTop: 14, marginBottom: 10 },
   detailSynopsis: { fontFamily: F.body, fontSize: 14, lineHeight: 21, color: C.fgDim, marginBottom: 16 },
   detailMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
   pill: {
@@ -312,7 +351,7 @@ export function createStyles(C: Theme) {
   },
   jobToasts: { position: 'absolute', bottom: 76, left: 16, zIndex: 100, gap: 8 },
   jobToast: {
-    width: 280, paddingVertical: 12, paddingHorizontal: 14,
+    width: '100%', maxWidth: Math.min(280, ui.cw), paddingVertical: 12, paddingHorizontal: 14,
     backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: R.sm,
     boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
     elevation: 8,
