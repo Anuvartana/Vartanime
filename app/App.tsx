@@ -668,6 +668,16 @@ const fmtClock = (sec: number) => {
   return h > 0 ? `${h}:${mm}:${String(s2).padStart(2, '0')}` : `${mm}:${String(s2).padStart(2, '0')}`
 }
 
+// Grid sizing bareng HomeView + AlphaGrid (dulu formula duplikat di dua tempat).
+// Mobile (<=480): 3 kolom — HP 390 -> cw 350, gap 10 -> kartu 110px; HP 360 -> 100px.
+function gridLayout(width: number) {
+  const cw = Math.min(width, 1200) - 40
+  const gap = width <= 480 ? 10 : 18
+  const min = width <= 480 ? 100 : 160
+  const cols = Math.max(2, Math.floor((cw + gap) / (min + gap)))
+  return { cw, gap, cols, cardW: (cw - gap * (cols - 1)) / cols }
+}
+
 interface HomeViewProps {
   top: Item[]
   hero: Item[]
@@ -691,14 +701,12 @@ interface HomeViewProps {
 function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, onPick, scrollRef, onOpenList }: HomeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
-  // grid web: base auto-fill minmax(160px,1fr) gap 18; ≤480px: minmax(120px,1fr) gap 12
-  // container dibatasi wrap max-width 1200 (web .wrap)
-  const cw = Math.min(width, 1200) - 40
-  const gap = width <= 480 ? 12 : 18
-  const min = width <= 480 ? 120 : 160
-  const cols = Math.max(1, Math.floor((cw + gap) / (min + gap)))
-  const gridCard = { width: (cw - gap * (cols - 1)) / cols }
+  // grid + rail sizing bareng: mobile kartu 110px/115px, desktop tetap 165px rail
+  const { gap, cardW: gridW } = gridLayout(width)
+  const gridCard = { width: gridW }
   const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
+  const railW = desktop ? 165 : 115
+  const railStep = desktop ? 183 : 133
 
   if (searching || genreLoading) {
     return (
@@ -754,12 +762,12 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
 
         {continueItems.length > 0 && (
           <View style={{ marginTop: 40 }}>
-            <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />}>
+            <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />} step={railStep}>
               {continueItems.map(c => (
                 <Card
                   key={c.series_id}
                   item={{ title: c.title, image: c.image, image_full: c.image, url: c.series_url }}
-                  style={s.railCard}
+                  style={{ width: railW }}
                   sub={`${c.ep_title} · ${fmtClock(c.position_sec)}`}
                   meta={c.duration_sec > 0 ? `Sisa ${fmtClock(Math.max(0, c.duration_sec - c.position_sec))}` : ''}
                   progress={{ position: c.position_sec, duration: c.duration_sec }}
@@ -771,21 +779,21 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
         )}
 
         <View style={{ marginTop: 56 }} onLayout={e => { sectionY.latest = e.nativeEvent.layout.y }}>
-          <Rail title="Rilis Terbaru" icon={<Ic.clock color={C.primary2} />}
+          <Rail title="Rilis Terbaru" icon={<Ic.clock color={C.primary2} />} step={railStep}
                 toolbar={genres.length > 1
                   ? <GenreChips genres={genres} active={genre} onPick={onGenrePick} />
                   : null}>
             {!latest
-              ? <SkeletonRail n={8} />
-              : latest.map((it, i) => <Card key={it.url} item={it} i={i} onPick={onPick} style={s.railCard} />)}
+              ? <SkeletonRail n={8} cardW={railW} />
+              : latest.map((it, i) => <Card key={it.url} item={it} i={i} onPick={onPick} style={{ width: railW }} />)}
           </Rail>
         </View>
 
         <View style={{ marginTop: 56 }} onLayout={e => { sectionY.season = e.nativeEvent.layout.y }}>
-          <Rail title="Musim Ini" icon={<Ic.flame color={C.primary2} />}>
+          <Rail title="Musim Ini" icon={<Ic.flame color={C.primary2} />} step={railStep}>
             {!seasonal.length
-              ? <SkeletonRail n={8} />
-              : seasonal.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={s.railCard} meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />)}
+              ? <SkeletonRail n={8} cardW={railW} />
+              : seasonal.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: railW }} meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />)}
           </Rail>
         </View>
 
@@ -826,16 +834,17 @@ interface RailProps {
   toolbar?: ReactNode
   children: ReactNode
   wide?: boolean
+  step?: number
 }
 
-function Rail({ title, icon, toolbar, children, wide }: RailProps) {
+function Rail({ title, icon, toolbar, children, wide, step: stepProp }: RailProps) {
   const { s } = useTheme()
   const { desktop } = useBrk()
   const scroll = useRef<ScrollView>(null)
   const xRef = useRef(0)
   const [canLeft, setCanLeft] = useState(false)
   const [canRight, setCanRight] = useState(true)
-  const step = wide ? 360 : 200
+  const step = wide ? 360 : (stepProp ?? 200)
 
   const evalArrows = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const x = e.nativeEvent.contentOffset.x
@@ -1070,12 +1079,8 @@ function AlphaGrid({ onPick, fullPage, onOpenList, onBack }: AlphaGridProps) {
   const PAGE_SIZE = 50
   const ROWS = 3
 
-  // grid sizing (reuse HomeView pattern)
-  const cw = Math.min(width, 1200) - 40
-  const gap = width <= 480 ? 12 : 18
-  const min = width <= 480 ? 120 : 160
-  const cols = Math.max(1, Math.floor((cw + gap) / (min + gap)))
-  const cardW = (cw - gap * (cols - 1)) / cols
+  // grid sizing bareng HomeView (gridLayout)
+  const { gap, cols, cardW } = gridLayout(width)
   const gridStyle = [s.grid, { columnGap: gap, rowGap: gap, marginTop: fullPage ? 0 : 16 }]
 
   // Reset on sort change
@@ -1268,14 +1273,15 @@ function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps)
 interface SkeletonRailProps {
   n: number
   wide?: boolean
+  cardW?: number
 }
 
-function SkeletonRail({ n, wide }: SkeletonRailProps) {
+function SkeletonRail({ n, wide, cardW }: SkeletonRailProps) {
   const { s } = useTheme()
   return (
     <View style={[s.rail, { flexDirection: 'row' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {Array.from({ length: n }, (_, i) => (
-        <View key={i} style={[wide ? s.railRank : s.railCard]}>
+        <View key={i} style={cardW ? { width: cardW } : (wide ? s.railRank : s.railCard)}>
           <Shimmer><View style={s.skeletonPoster} /></Shimmer>
           <Shimmer delay={i * 60}><View style={s.skeletonLine} /></Shimmer>
           <Shimmer delay={i * 60}><View style={[s.skeletonLine, s.skeletonLineShort]} /></Shimmer>
