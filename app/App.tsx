@@ -2039,8 +2039,8 @@ function HistoryView({ onPickContinue, onBack }: HistoryViewProps) {
             const open = openId === it.series_id
             const det = details[it.series_id]
             return (
-              <View key={it.series_id} style={s.rankCard}>
-                <Pressable onPress={() => toggle(it.series_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flex: 1 }}>
+              <View key={it.series_id} style={{ width: '100%', marginBottom: 12, padding: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16 }}>
+                <Pressable onPress={() => toggle(it.series_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                   <Poster item={{ title: it.title, image: it.image, image_full: it.image }} style={{ width: 64, height: 88, borderRadius: 10 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.popTitle} numberOfLines={1}>{it.title}</Text>
