@@ -699,11 +699,9 @@ function DesktopTabs({ view, homeTab, onSwitchTab, onPage }: DesktopTabsProps) {
   )
   return (
     <View style={{ borderBottomWidth: 1, borderBottomColor: C.border }}>
-      <View style={[s.wrap, { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 }]}>
+      <View style={[s.wrap, { flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }]}>
         <View style={s.tabsInner}>
           {homeTabs.map(([k, label]) => seg(label, view === 'home' && homeTab === k, () => onSwitchTab(k)))}
-        </View>
-        <View style={s.tabsInner}>
           {seg('Daftar Anime', view === 'list', () => onPage('list'))}
           {seg('Riwayat Nonton', view === 'history', () => onPage('history'))}
         </View>
