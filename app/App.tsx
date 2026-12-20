@@ -61,6 +61,7 @@ function initialTheme(os: string | null | undefined): ThemeName {
 }
 
 type ViewName = 'home' | 'anime' | 'player' | 'list' | 'history'
+type HomeTab = 'beranda' | 'terbaru' | 'musim' | 'populer'
 
 interface AnimeState {
   item: Item | null
@@ -130,6 +131,7 @@ function AppInner() {
   const [searching, setSearching] = useState(false)
   const [cands, setCands] = useState<[string, string, string][] | null>(null)
   const [view, setView] = useState<ViewName>('home')
+  const [homeTab, setHomeTab] = useState<HomeTab>('beranda')
   const [anime, setAnime] = useState<AnimeState | null>(null)
   const [stream, setStream] = useState<string | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
@@ -144,6 +146,12 @@ function AppInner() {
   const enrichPromiseRef = useRef<Promise<SourceEps[] | null> | null>(null)
 
   const scrollTop = () => scrollRef.current?.scrollTo({ y: 0, animated: false })
+
+  // Pindah sub-tab Home: selalu balik ke view home + reset scroll. Hasil
+  // search dibuang (render override-nya cuma numpang di home) — persis goHome.
+  const switchTab = (t: HomeTab) => {
+    setView('home'); setHomeTab(t); setResults(null); setSearching(false); scrollTop()
+  }
 
   useEffect(() => {
     let alive = true
@@ -168,23 +176,24 @@ function AppInner() {
     return () => clearInterval(t)
   }, [])
 
-  // BackHandler Android: player → anime → home
+  // BackHandler Android: player → anime → home(tab) → exit OS
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (view === 'player') { setView('anime'); return true }
       if (view === 'anime') { goHome(); return true }
       if (view === 'list') { goHome(); return true }
       if (view === 'history') { goHome(); return true }
+      if (view === 'home' && homeTab !== 'beranda') { setHomeTab('beranda'); scrollTop(); return true }
       return false
     })
     return () => sub.remove()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view])
+  }, [view, homeTab])
 
   const submit = () => {
     const q = query.trim()
     if (!q) return setResults(null)
-    setView('home'); scrollTop()  // search harus keluar dari halaman anime/player dulu
+    setView('home'); setHomeTab('beranda'); scrollTop()  // search harus keluar dari halaman anime/player dulu
     setSearching(true)
     api.discover('search', 'q=' + encodeURIComponent(q))
       .then(r => setResults(r.results ?? []))
@@ -192,7 +201,7 @@ function AppInner() {
       .finally(() => setSearching(false))
   }
 
-  const goHome = () => { setView('home'); setResults(null); setQuery(''); setCands(null); setGenre('Semua'); scrollTop() }
+  const goHome = () => { setView('home'); setHomeTab('beranda'); setResults(null); setQuery(''); setCands(null); setGenre('Semua'); scrollTop() }
 
   const pickGenre = (g: string) => {
     setGenre(g); setGenreItems(null)
@@ -499,7 +508,8 @@ function AppInner() {
                     genres={genres} genre={genre} onGenrePick={pickGenre}
                     genreItems={genreItems} genreLoading={genreLoading}
                     results={results} searching={searching} query={query}
-                    onPick={pickAnime} scrollRef={scrollRef} onOpenList={() => setView('list')} />
+                    homeTab={homeTab} onSwitchTab={switchTab}
+                    onPick={pickAnime} scrollRef={scrollRef} />
         )}
         {view === 'anime' && anime && (
           <AnimeView anime={anime} onPlay={handlePlay}
@@ -511,7 +521,7 @@ function AppInner() {
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx} />
         )}
-        {view === 'home' && <Footer onJump={label => scrollRef.current?.scrollTo({ y: sectionY[label] || 0, animated: true })} onNavigate={setView} />}
+        {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'populer')} onNavigate={setView} />}
       </ScrollView>
       )}
 
@@ -560,9 +570,6 @@ function AppInner() {
     </View>
   )
 }
-
-/* Section y-offsets utk Footer jump (pengganti anchor #latest-title / #popular-title) */
-const sectionY: Record<string, number> = {}
 
 // catch clause di TS strict = unknown; fetch error selalu Error
 const eMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -693,12 +700,13 @@ interface HomeViewProps {
   results: Item[] | null
   searching: boolean
   query: string
+  homeTab: HomeTab
+  onSwitchTab: (t: HomeTab) => void
   onPick: (item: Item) => void
   scrollRef: RefObject<ScrollView | null>
-  onOpenList: () => void
 }
 
-function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, onPick, scrollRef, onOpenList }: HomeViewProps) {
+function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, genres, genre, onGenrePick, genreItems, genreLoading, results, searching, query, homeTab, onSwitchTab, onPick, scrollRef }: HomeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   // grid + rail sizing bareng: mobile kartu 110px/115px, desktop tetap 165px rail
@@ -708,12 +716,12 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
   const railW = desktop ? 165 : 115
   const railStep = desktop ? 183 : 133
 
-  if (searching || genreLoading) {
+  if (searching) {
     return (
       <View style={[s.wrap, s.pagePad]}>
         <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
           <Spinner />
-          <Text style={[s.hint, { textAlign: 'center' }]}>{searching ? 'Mencari…' : 'Memuat genre…'}</Text>
+          <Text style={[s.hint, { textAlign: 'center' }]}>Mencari…</Text>
         </View>
       </View>
     )
@@ -734,97 +742,117 @@ function HomeView({ top, hero, seasonal, latest, continueItems, onContinuePick, 
     )
   }
 
-  if (genre !== 'Semua' && genreItems) {
+  // Skeleton grid buat tab Terbaru/Musim selagi data belum datang.
+  const skeletonGrid = (
+    <View style={gridStyle} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {Array.from({ length: 9 }, (_, i) => (
+        <View key={i} style={{ width: gridCard.width }}>
+          <Shimmer><View style={s.skeletonPoster} /></Shimmer>
+          <Shimmer delay={i * 60}><View style={s.skeletonLine} /></Shimmer>
+          <Shimmer delay={i * 60}><View style={[s.skeletonLine, s.skeletonLineShort]} /></Shimmer>
+        </View>
+      ))}
+    </View>
+  )
+  const scoreMeta = (it: Item) => `${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`
+
+  if (homeTab === 'terbaru') {
     return (
       <View style={[s.wrap, s.pagePad]}>
-        <SectionTitle icon={<Ic.flame color={C.primary2} />}>Genre: {genre}</SectionTitle>
-        {genreItems.length === 0
-          ? <Text style={[s.hint, s.hintCenter, { textAlign: 'center' }]}>Tidak ada judul untuk genre ini.</Text>
-          : (
-            <View style={gridStyle}>
-              {genreItems.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: gridCard.width }} meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />)}
-            </View>
-          )}
+        <SectionTitle icon={<Ic.clock color={C.primary2} />}>Rilis Terbaru</SectionTitle>
+        {genres.length > 1 && <GenreChips genres={genres} active={genre} onPick={onGenrePick} />}
+        {genreLoading ? (
+          <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+            <Spinner />
+            <Text style={[s.hint, { textAlign: 'center' }]}>Memuat genre…</Text>
+          </View>
+        ) : genre !== 'Semua' && genreItems ? (
+          genreItems.length === 0
+            ? <Text style={[s.hint, s.hintCenter, { textAlign: 'center' }]}>Tidak ada judul untuk genre ini.</Text>
+            : (
+              <View style={gridStyle}>
+                {genreItems.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: gridCard.width }} meta={scoreMeta(it)} />)}
+              </View>
+            )
+        ) : !latest ? skeletonGrid : latest.length === 0 ? (
+          <Text style={[s.hint, s.hintCenter, { textAlign: 'center' }]}>Belum ada rilis terbaru.</Text>
+        ) : (
+          <View style={gridStyle}>
+            {latest.map((it, i) => <Card key={it.url} item={it} i={i} onPick={onPick} style={{ width: gridCard.width }} meta={scoreMeta(it)} />)}
+          </View>
+        )}
       </View>
     )
   }
 
+  if (homeTab === 'musim') {
+    return (
+      <View style={[s.wrap, s.pagePad]}>
+        <SectionTitle icon={<Ic.flame color={C.primary2} />}>Musim Ini</SectionTitle>
+        {!seasonal.length ? skeletonGrid : (
+          <View style={gridStyle}>
+            {seasonal.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: gridCard.width }} meta={scoreMeta(it)} />)}
+          </View>
+        )}
+      </View>
+    )
+  }
+
+  if (homeTab === 'populer') {
+    return (
+      <View style={[s.wrap, s.pagePad]}>
+        <SectionTitle icon={<Ic.flame color={C.primary2} />}>Paling Populer</SectionTitle>
+        {!top.length ? (
+          <View style={{ marginTop: 16, gap: 12, alignItems: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {Array.from({ length: 5 }, (_, i) => (
+              <Shimmer key={i} delay={i * 60}><View style={[s.card, { width: '100%', maxWidth: 560, height: 108, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }]} /></Shimmer>
+            ))}
+          </View>
+        ) : (
+          <View style={{ marginTop: 16, gap: 12, alignItems: 'center' }}>
+            {top.slice(0, 10).map((it, i) => <RankCard key={it.id} item={it} i={i} onPick={onPick} style={{ width: '100%', maxWidth: 560 }} />)}
+          </View>
+        )}
+      </View>
+    )
+  }
+
+  // Beranda: hero + lanjutkan nonton + preview rilis terbaru tipis.
   return (
     <>
       {hero.length > 0 && <Hero items={hero} onPick={onPick} />}
 
       <View style={[s.wrap, s.pagePad]}>
-        <View style={s.stats} accessibilityLabel="Statistik">
-          <StatCard style={{ flex: 1, minWidth: width <= 480 ? '100%' : 140 }} value={top.length || '—'} label="Judul top" />
-          <StatCard style={{ flex: 1, minWidth: width <= 480 ? '100%' : 140 }} value="4K" label="Kualitas stream" />
-          <StatCard style={{ flex: 1, minWidth: width <= 480 ? '100%' : 140 }} value="24/7" label="Update episode" />
-        </View>
-
         {continueItems.length > 0 && (
-          <View style={{ marginTop: 40 }}>
-            <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />} step={railStep}>
-              {continueItems.map(c => (
-                <Card
-                  key={c.series_id}
-                  item={{ title: c.title, image: c.image, image_full: c.image, url: c.series_url }}
-                  style={{ width: railW }}
-                  sub={`${c.ep_title} · ${fmtClock(c.position_sec)}`}
-                  meta={c.duration_sec > 0 ? `Sisa ${fmtClock(Math.max(0, c.duration_sec - c.position_sec))}` : ''}
-                  progress={{ position: c.position_sec, duration: c.duration_sec }}
-                  onPick={() => onContinuePick(c)}
-                />
-              ))}
-            </Rail>
-          </View>
+          <Rail title="Lanjutkan Nonton" icon={<Ic.clock color={C.primary2} />} step={railStep}>
+            {continueItems.map(c => (
+              <Card
+                key={c.series_id}
+                item={{ title: c.title, image: c.image, image_full: c.image, url: c.series_url }}
+                style={{ width: railW }}
+                sub={`${c.ep_title} · ${fmtClock(c.position_sec)}`}
+                meta={c.duration_sec > 0 ? `Sisa ${fmtClock(Math.max(0, c.duration_sec - c.position_sec))}` : ''}
+                progress={{ position: c.position_sec, duration: c.duration_sec }}
+                onPick={() => onContinuePick(c)}
+              />
+            ))}
+          </Rail>
         )}
 
-        <View style={{ marginTop: 56 }} onLayout={e => { sectionY.latest = e.nativeEvent.layout.y }}>
-          <Rail title="Rilis Terbaru" icon={<Ic.clock color={C.primary2} />} step={railStep}
-                toolbar={genres.length > 1
-                  ? <GenreChips genres={genres} active={genre} onPick={onGenrePick} />
-                  : null}>
+        <View style={{ marginTop: continueItems.length ? 56 : 0 }}>
+          <Rail title="Rilis Terbaru" icon={<Ic.clock color={C.primary2} />} step={railStep}>
             {!latest
               ? <SkeletonRail n={8} cardW={railW} />
-              : latest.map((it, i) => <Card key={it.url} item={it} i={i} onPick={onPick} style={{ width: railW }} />)}
+              : latest.slice(0, 8).map((it, i) => <Card key={it.url} item={it} i={i} onPick={onPick} style={{ width: railW }} />)}
           </Rail>
+          {!!latest?.length && (
+            <Pressable onPress={() => onSwitchTab('terbaru')} style={[s.hintCenter, { paddingVertical: 16 }]}>
+              <Text style={[s.hint, { color: C.primary2, textAlign: 'center' }]}>Lihat Semua →</Text>
+            </Pressable>
+          )}
         </View>
-
-        <View style={{ marginTop: 56 }} onLayout={e => { sectionY.season = e.nativeEvent.layout.y }}>
-          <Rail title="Musim Ini" icon={<Ic.flame color={C.primary2} />} step={railStep}>
-            {!seasonal.length
-              ? <SkeletonRail n={8} cardW={railW} />
-              : seasonal.map((it, i) => <Card key={it.id} item={it} i={i} onPick={onPick} style={{ width: railW }} meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />)}
-          </Rail>
-        </View>
-
-        <View style={{ marginTop: 56 }} onLayout={e => { sectionY.popular = e.nativeEvent.layout.y }}>
-          <Rail title="Paling Populer" icon={<Ic.flame color={C.primary2} />} wide>
-            {!top.length
-              ? <SkeletonRail n={5} wide />
-              : top.slice(0, 8).map((it, i) => <RankCard key={it.id} item={it} i={i} onPick={onPick} />)}
-          </Rail>
-        </View>
-
-        <AlphaGrid onPick={onPick} onOpenList={onOpenList} />
       </View>
     </>
-  )
-}
-
-interface StatCardProps {
-  value: string | number
-  label: string
-  style?: StyleProp<ViewStyle>
-}
-
-function StatCard({ value, label, style }: StatCardProps) {
-  const { C, s } = useTheme()
-  return (
-    <View style={[s.statCard, style]}>
-      <LinearGradient colors={[C.card, C.bg2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
-      <GradText style={s.statNum} size={26}>{String(value)}</GradText>
-      <Text style={s.statLabel}>{label}</Text>
-    </View>
   )
 }
 
@@ -1295,13 +1323,14 @@ interface RankCardProps {
   item: Item
   i: number
   onPick: (item: Item) => void
+  style?: StyleProp<ViewStyle>
 }
 
-function RankCard({ item, i, onPick }: RankCardProps) {
+function RankCard({ item, i, onPick, style }: RankCardProps) {
   const { C, s } = useTheme()
   const [hovered, setHovered] = useState(false)
   return (
-    <Pressable style={({ pressed }) => [s.rankCard, Platform.OS === 'web' && { transition: 'transform 0.2s ease' }, (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
+    <Pressable style={({ pressed }) => [s.rankCard, style, Platform.OS === 'web' && ({ transition: 'transform 0.2s ease' } as unknown as ViewStyle), (pressed || hovered) && { transform: [{ scale: 0.97 }] }]}
                onPress={() => onPick(item)}
                onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}>
       <GradText style={s.popRank} size={26} center colors={[C.primary2, C.accent]} horizontal={false}>
