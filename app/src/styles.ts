@@ -26,9 +26,17 @@ export interface UiScale {
   heroTitle: number
 }
 
+// Padding horizontal s.wrap per sisi — SATU sumber kebenaran buat lebar konten.
+// Dulu gridLayout asumsi 40px fixed padahal wrap = round(20*k) (k naik >390px),
+// jadi total kartu overflow 2px+ dan kolom terakhir wrap ke baris bawah.
+export function wrapPad(width: number, desktop: boolean) {
+  const k = desktop ? 1.25 : Math.min(1.08, Math.max(0.85, Math.max(width, 1) / 390))
+  return Math.round(20 * k)
+}
+
 export function computeUi(width: number, desktop: boolean): UiScale {
   const vw = Math.max(width, 1)
-  const cw = Math.min(vw, 1200) - 40
+  const cw = Math.min(vw, 1200) - 2 * wrapPad(vw, desktop)
   const k = desktop ? 1.25 : Math.min(1.08, Math.max(0.85, vw / 390))
   const gridGap = vw <= 480 ? 10 : 18
   const minCard = vw <= 480 ? 100 : 160

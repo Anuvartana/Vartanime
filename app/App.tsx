@@ -21,7 +21,7 @@ import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
 import type { Theme, ThemeName } from './src/theme'
-import { createStyles, computeUi } from './src/styles'
+import { createStyles, computeUi, wrapPad } from './src/styles'
 import type { UiScale } from './src/styles'
 
 const HERO_MS = 6000
@@ -773,11 +773,14 @@ const fmtClock = (sec: number) => {
 // Grid sizing bareng HomeView + AlphaGrid (dulu formula duplikat di dua tempat).
 // Mobile (<=480): 3 kolom — HP 390 -> cw 350, gap 10 -> kartu 110px; HP 360 -> 100px.
 function gridLayout(width: number) {
-  const cw = Math.min(width, 1200) - 40
+  // padding wrap asli (wrapPad) — jangan asumsi 40px fixed, lihat styles.ts.
+  // cardW di-floor: total 3 kartu + 2 gap nggak boleh > cw (selisih subpixel = wrap).
+  const desktop = width >= BRK
+  const cw = Math.min(width, 1200) - 2 * wrapPad(width, desktop)
   const gap = width <= 480 ? 10 : 18
   const min = width <= 480 ? 100 : 160
   const cols = width <= 480 ? (cw >= 300 ? 3 : 2) : Math.max(2, Math.floor((cw + gap) / (min + gap)))
-  return { cw, gap, cols, cardW: (cw - gap * (cols - 1)) / cols }
+  return { cw, gap, cols, cardW: Math.floor((cw - gap * (cols - 1)) / cols) }
 }
 
 interface HomeViewProps {
