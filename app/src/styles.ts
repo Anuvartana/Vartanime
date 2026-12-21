@@ -303,6 +303,17 @@ export function createStyles(C: Theme, ui: UiScale) {
   optsTitle: { fontFamily: F.headBold, fontSize: 16, color: C.fg, flex: 1 },
   modalBody: {},
 
+  // ── Ganti resolusi mid-play ───────────────────────────
+  resBar: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 10 },
+  resLabel: { fontFamily: F.bodySemibold, fontSize: 13, color: C.fgDim },
+  resChip: {
+    paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999,
+    backgroundColor: C.bg2, borderWidth: 1, borderColor: C.border,
+  },
+  resChipOn: { backgroundColor: 'rgba(2,132,199,0.16)', borderColor: C.primary },
+  resChipText: { fontFamily: F.bodySemibold, fontSize: 12, color: C.fgDim },
+  resChipTextOn: { color: C.primary2 },
+
   // ── Server options ────────────────────────────────────
   optGroup: {
     flexDirection: 'row', alignItems: 'center', gap: 10,

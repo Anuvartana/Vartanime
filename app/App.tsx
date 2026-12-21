@@ -11,6 +11,7 @@ import type { ImageStyle, NativeScrollEvent, NativeSyntheticEvent, StyleProp, Te
 import { LinearGradient } from 'expo-linear-gradient'
 import { Image } from 'expo-image'
 import { VideoView, useVideoPlayer } from 'expo-video'
+import type { VideoPlayer } from 'expo-video'
 import { StatusBar } from 'expo-status-bar'
 import Svg, { Defs, LinearGradient as SvgGrad, Stop, Text as SvgText } from 'react-native-svg'
 import { useFonts, Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold } from '@expo-google-fonts/outfit'
@@ -149,6 +150,17 @@ function AppInner() {
   const [anime, setAnime] = useState<AnimeState | null>(null)
   const [stream, setStream] = useState<string | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
+  // Ganti resolusi mid-play: opsi episode aktif + label resolusi yang lagi
+  // diputar + status swap (loading/error) — stream lama tetep jalan selama
+  // swap, player baru nempel ke detik yang sama (lihat VideoCore).
+  const [resOpts, setResOpts] = useState<DownloadOpt[] | null>(null)
+  const [curRes, setCurRes] = useState<string | null>(null)
+  const [resBusy, setResBusy] = useState(false)
+  const [resErr, setResErr] = useState<string | null>(null)
+  const [seekTo, setSeekTo] = useState<{ sec: number; playing: boolean; nonce: number } | null>(null)
+  const playerRef = useRef<VideoPlayer | null>(null)
+  const resKeyRef = useRef<string | null>(null) // ep_url-nya cache resOpts — pindah episode invalidasi
+  const seekedNonceRef = useRef(0) // nonce seek terakhir yang udah dikerjain VideoCore (cegah seek dobel)
   const [currentEpIdx, setCurrentEpIdx] = useState<number | null>(null)
   const [progressCtx, setProgressCtx] = useState<ProgressCtx | null>(null)
   const [busy, setBusy] = useState('')
@@ -453,6 +465,8 @@ function AppInner() {
     // Langsung pindah ke halaman nonton — loading resolve stream di player.
     if (epIdx !== undefined) { setCurrentEpIdx(epIdx); setProgressCtx(mkProgressCtx(epIdx)) }
     else setProgressCtx(null)
+    setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null)
+    setCurRes(label)
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
       const r = await api.play(url, label)
@@ -469,6 +483,7 @@ function AppInner() {
     const ep = anime.episodes[idx]
     setCurrentEpIdx(idx)
     setProgressCtx(mkProgressCtx(idx))
+    setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null); setCurRes(null)
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
       const srcs = await ensureSources(anime)
@@ -479,6 +494,7 @@ function AppInner() {
         try {
           const r = await api.play(opt.url, opt.label)
           if (r.stream) {
+            setCurRes(opt.label)
             setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
             return
           }
@@ -494,6 +510,45 @@ function AppInner() {
   // klik, jauh setelah render pertama, jadi ref ini selalu keisi.
   const playEpRef = useRef(playEp)
   playEpRef.current = playEp
+
+  // Ganti resolusi di tengah nonton TANPA balik ke awal: scrape opsi episode
+  // aktif sekali (cache per ep_url), terus per resolusi baru: resolve stream
+  // dulu — baru setelah berhasil, tangkep posisi+play-state live pemain lama,
+  // swap stream, dan player baru loncat ke detik yang sama. Gagal? Stream lama
+  // tetep jalan (error baru tampil di resBar doank, bukan matiin video).
+  const loadResOpts = async () => {
+    if (!anime || currentEpIdx === null) return
+    const ep = anime.episodes[currentEpIdx]
+    if (!ep) return
+    if (resOpts && resKeyRef.current === ep.url) return
+    resKeyRef.current = ep.url
+    setResOpts([])
+    try {
+      const srcs = await ensureSources(anime)
+      const merged = await mergedDownloads(srcs, currentEpIdx, ep)
+      const opts = (merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options)
+        .filter(o => !/mkv/i.test(o.label))
+      if (resKeyRef.current === ep.url) setResOpts(opts)
+    } catch { if (resKeyRef.current === ep.url) setResOpts([]) }
+  }
+  const changeRes = async (opt: DownloadOpt) => {
+    if (resBusy || !stream) return
+    setResBusy(true); setResErr(null)
+    try {
+      const r = await api.play(opt.url, opt.label)
+      if (!r.stream) { setResErr(r.error || 'Gagal ganti resolusi.'); return }
+      const next = r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream
+      if (next === stream) return // resolusi yang sama persis — ga perlu swap
+      // Stream baru udah aman di tangan → baru sekarang baca posisi live.
+      const p = playerRef.current
+      const sec = p ? p.currentTime : 0
+      const playing = p ? p.playing : true
+      setCurRes(opt.label)
+      setSeekTo({ sec, playing, nonce: Date.now() })
+      setStream(next)
+    } catch (err) { setResErr(eMsg(err)) }
+    finally { setResBusy(false) }
+  }
 
   const handleDownload = (opt: DownloadOpt, ep: Ep) => {
     const base = (anime?.info.title || (anime?.item && anime.item.title) || '').replace(/\s+Subtitle Indonesia.*$/i, '')
@@ -542,7 +597,10 @@ function AppInner() {
         {view === 'player' && (
           <PlayerView stream={stream} error={streamError} onBack={() => setView('anime')}
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
-                      progressCtx={progressCtx} />
+                      progressCtx={progressCtx}
+                      seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
+                      resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr}
+                      onLoadResOpts={loadResOpts} onChangeRes={changeRes} />
         )}
         {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'beranda')} onNavigate={setView} />}
       </ScrollView>
@@ -1684,14 +1742,41 @@ interface PlayerViewProps {
   currentEpIdx: number | null
   onPlayEp: (idx: number) => void
   progressCtx: ProgressCtx | null
+  // Ganti resolusi mid-play (lihat changeRes di AppInner).
+  seekTo: { sec: number; playing: boolean; nonce: number } | null
+  playerRef: RefObject<VideoPlayer | null>
+  seekedNonceRef: RefObject<number>
+  resOpts: DownloadOpt[] | null
+  curRes: string | null
+  resBusy: boolean
+  resErr: string | null
+  onLoadResOpts: () => void
+  onChangeRes: (opt: DownloadOpt) => void
 }
 
-function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx }: PlayerViewProps) {
+function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
+                      seekTo, playerRef, seekedNonceRef, resOpts, curRes, resBusy, resErr,
+                      onLoadResOpts, onChangeRes }: PlayerViewProps) {
   const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
   const hasNext = currentEpIdx !== null && currentEpIdx < episodes.length - 1
   const ep = currentEpIdx !== null ? episodes[currentEpIdx] : null
   const loading = !stream && !error
+  // ponytail: dedupe per resolusi — chip nol label bracket (label tanpa [720p])
+  // masuk grup null (''), tampil sbg "Lainnya"; label kembar dari provider lain
+  // cukup satu chip (yang pertama menang, urutan mergedDownloads).
+  const resChips = useMemo(() => {
+    const seen = new Set<string>()
+    const out: DownloadOpt[] = []
+    for (const o of resOpts || []) {
+      const m = o.label.match(/^\[(.+?)\]/)
+      const key = m ? m[1] : ''
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(o)
+    }
+    return out
+  }, [resOpts])
 
   return (
     <View style={[s.wrap, s.pagePad, s.player]}>
@@ -1705,7 +1790,31 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
               <Text style={s.hint}>Menghubungi server…</Text>
             </View>
           )
-          : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} progressCtx={progressCtx} />}
+          : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} progressCtx={progressCtx}
+                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef} />}
+      {(loading || error) ? null : (
+        <View style={s.resBar}>
+          <Text style={s.resLabel}>Resolusi:</Text>
+          {resOpts === null ? (
+            <Btn ghost small disabled={!stream} onPress={onLoadResOpts}>Ganti</Btn>
+          ) : resChips.length === 0 ? (
+            <Text style={s.dim}>—</Text>
+          ) : resChips.map(o => {
+            const m = o.label.match(/^\[(.+?)\]/)
+            const name = m ? m[1] : 'Lainnya'
+            const on = (curRes || '') === o.label
+            return (
+              <Pressable key={o.label + '|' + o.url} disabled={resBusy || on}
+                         onPress={() => onChangeRes(o)}
+                         style={[s.resChip, on && s.resChipOn]}>
+                <Text style={[s.resChipText, on && s.resChipTextOn]}>{name}</Text>
+              </Pressable>
+            )
+          })}
+          {resBusy && <Spinner />}
+          {resErr && <Text style={s.badText}>{resErr}</Text>}
+        </View>
+      )}
       {episodes.length > 1 && currentEpIdx !== null && (
         <View style={s.epNav}>
           <Btn ghost small disabled={loading || !hasPrev}
@@ -1748,7 +1857,13 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
 }
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
-function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: ProgressCtx | null }) {
+function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
+  stream: string
+  progressCtx: ProgressCtx | null
+  seekTo: { sec: number; playing: boolean; nonce: number } | null
+  playerRef: RefObject<VideoPlayer | null>
+  seekedNonceRef: RefObject<number>
+}) {
   const { s } = useTheme()
   // ponytail: di web, p.play() di setup callback itu no-op (element <video>
   // belum mount; VideoPlayerWeb.play() loop ke _mountedVideos yang masih
@@ -1758,6 +1873,7 @@ function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: Progr
   // node_modules/expo-video/build/VideoPlayer.web.js (mountVideoView /
   // _synchronizeWithFirstVideo) + probe headless Chrome 2026-12-20.
   const player = useVideoPlayer(stream, p => { p.loop = false; p.timeUpdateEventInterval = 5; p.play() })
+  playerRef.current = player
   const ctxRef = useRef<ProgressCtx | null>(progressCtx)
   ctxRef.current = progressCtx
   const posRef = useRef(0)
@@ -1782,6 +1898,21 @@ function VideoCore({ stream, progressCtx }: { stream: string; progressCtx: Progr
 
   useEffect(() => {
     const subs = [
+      // Ganti resolusi mid-play: pas stream BARU readyToPlay → loncat ke detik
+      // yang ditangkap dari pemain lama, lalu balikin play/pause-nya. Seek
+      // cuma sekali per swap (nonce) — statusChange bisa fire berkali-kali.
+      // ponytail: kalo seek ternyata > durasi stream baru (file beda potongan),
+      // player nge-clamp ke akhir sendiri; ga ada fallback khusus.
+      player.addListener('statusChange', payload => {
+        if (payload.status !== 'readyToPlay' || !seekTo) return
+        if (seekedNonceRef.current === seekTo.nonce) return
+        seekedNonceRef.current = seekTo.nonce
+        if (seekTo.sec > 5 && Math.abs(player.currentTime - seekTo.sec) > 2) {
+          player.currentTime = Math.min(seekTo.sec, Math.max(player.duration || seekTo.sec, 0))
+          posRef.current = player.currentTime
+        }
+        if (!seekTo.playing) player.pause()
+      }),
       player.addListener('timeUpdate', payload => {
         posRef.current = payload.currentTime
         durRef.current = player.duration || durRef.current
