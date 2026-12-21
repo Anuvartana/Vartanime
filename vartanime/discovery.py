@@ -19,6 +19,7 @@ _QUERY = '''query ($page: Int, $perPage: Int, $search: String, $season: MediaSea
     media(type: ANIME, search: $search, season: $season, seasonYear: $seasonYear,
           genre: $genre, sort: $sort, status: $status) {
       id
+      isAdult
       title { romaji english }
       coverImage { large extraLarge }
       description
@@ -51,6 +52,8 @@ def _items(media_list, take=24):
   # AniList → item contract {id, title, image, image_full, synopsis, genres, score, year}
   out = []
   for a in media_list or []:
+    if a.get('isAdult'):  # NSFW (AniList adult flag) — never surface in UI
+      continue
     t = a.get('title') or {}
     img = a.get('coverImage') or {}
     desc = _clean_desc(a.get('description') or '')
@@ -70,7 +73,11 @@ def _items(media_list, take=24):
 def _get(variables, take=24):
   # AniList intermittent 5xx/gateway → retry 1x (empty results aren't cached,
   # so transient errors don't stick; one retry covers web + RN).
+  # Overfetch +12 (cap 50) so filtering NSFW adults out in _items doesn't
+  # shrink grids/search below the requested count.
   import time
+  variables = {**variables,
+               'perPage': min(50, int(variables.get('perPage', take)) + 12)}
   last = None
   for attempt in range(2):
     try:
