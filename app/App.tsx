@@ -1011,6 +1011,7 @@ function Hero({ items, onPick }: HeroProps) {
   const it = slides[idx]
   const scale = useRef(new Animated.Value(1.06)).current
   const fill = useRef(new Animated.Value(0)).current
+  const [coverHovered, setCoverHovered] = useState(false)
   // Ukuran hero proporsional thd lebar layar (mobile: cover ~26% viewport,
   // judul ~7.5% viewport) — bukan fixed pixel. Desktop tetap clamp web lama.
   const titleSize = desktop
@@ -1071,8 +1072,10 @@ function Hero({ items, onPick }: HeroProps) {
             )}
           </View>
         </View>
-        <Image source={{ uri: it.image_full || it.image }} contentFit="cover"
-               transition={300} style={[s.heroCover, { width: coverW }, desktop && { borderColor: C.borderGlow }]} />
+        <View onPointerEnter={() => setCoverHovered(true)} onPointerLeave={() => setCoverHovered(false)} style={{ width: coverW }}>
+          <Image source={{ uri: it.image_full || it.image }} contentFit="cover"
+                 transition={300} blurRadius={it.blur_cover && !coverHovered ? 18 : 0} style={[s.heroCover, { width: coverW }, desktop && { borderColor: C.borderGlow }]} />
+        </View>
       </View>
 
       {n > 1 && (
@@ -1321,7 +1324,7 @@ function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps)
                onPress={() => onPick(item)}
                onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}>
       <View style={s.cardPoster}>
-        <Poster item={item} />
+        <Poster item={item} blur={!!item.blur_cover && !hovered} />
         {badge && (
           <View style={s.epBadge}>
             <LinearGradient colors={[C.accent, C.accent2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
@@ -1368,15 +1371,16 @@ interface PosterProps {
   item: Item
   style?: StyleProp<ViewStyle>
   children?: ReactNode
+  blur?: boolean
 }
 
-function Poster({ item, style, children }: PosterProps) {
+function Poster({ item, style, children, blur }: PosterProps) {
   const { s } = useTheme()
   const img = item.image || ''
   if (img) {
     return (
       <View style={[s.poster, style]}>
-        <Image source={{ uri: img }} contentFit="cover" transition={200} style={StyleSheet.absoluteFill} />
+        <Image source={{ uri: img }} contentFit="cover" transition={200} blurRadius={blur ? 18 : 0} style={StyleSheet.absoluteFill} />
         {children}
       </View>
     )
@@ -1498,6 +1502,7 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
   const [err, setErr] = useState<string | null>(null)
   const [sel, setSel] = useState<Record<string, string>>({})
   const [pickedEpIdx, setPickedEpIdx] = useState<number>(0)
+  const [detailHovered, setDetailHovered] = useState(false)
   const item = anime.item || ({} as Item)
   const { info, episodes, provider } = anime
   const title = info.title || item.title || ''
@@ -1572,7 +1577,9 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
         <View style={[s.detailPosterWrap, desktop && { width: 220, alignItems: 'flex-start' }]}>
           <View style={[s.detailPoster, s.detailPosterPh, desktop && { width: 220, maxWidth: 220 }]}>
             {(item.image_full || item.image || info.image)
-              ? <Image source={{ uri: item.image_full || item.image || info.image }} contentFit="cover" transition={300} style={StyleSheet.absoluteFill} />
+              ? <View onPointerEnter={() => setDetailHovered(true)} onPointerLeave={() => setDetailHovered(false)} style={StyleSheet.absoluteFill}>
+                  <Image source={{ uri: item.image_full || item.image || info.image }} contentFit="cover" transition={300} blurRadius={item.blur_cover && !detailHovered ? 18 : 0} style={StyleSheet.absoluteFill} />
+                </View>
               : <Text style={s.detailPhText}>{title.slice(0, 2)}</Text>}
           </View>
         </View>

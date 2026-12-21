@@ -24,6 +24,7 @@ _QUERY = '''query ($page: Int, $perPage: Int, $search: String, $season: MediaSea
       coverImage { large extraLarge }
       description
       genres
+      tags { name category isAdult }
       averageScore
       startDate { year }
     }
@@ -35,6 +36,33 @@ _QUERY = '''query ($page: Int, $perPage: Int, $search: String, $season: MediaSea
 # page) or capped at 3 lines (hero). Cut at the last space before the cap so
 # we never end mid-word, and mark it with an ellipsis. Short ones pass through.
 _DESC_CAP = 400
+
+# NSFW/ecchi handling: isAdult alone misses ecchi whose covers are
+# suggestive but AniList doesn't flag adult (verified live: DxD, To Love-Ru,
+# Prison School all isAdult=false yet carry Ecchi genre + Nudity tag rank
+# 80-97). Two tiers in _items:
+#   - hide outright: isAdult, genre Hentai, or any adult-flagged Sexual
+#     Content tag — never surface.
+#   - blur_cover: genre Ecchi or tag Nudity (AniList's own tag, not flagged
+#     adult) — item stays, frontend blurs the cover until hover.
+_BLOCK_GENRES = {'Hentai'}
+_BLUR_GENRES = {'Ecchi'}
+_BLUR_TAGS = {'Nudity'}
+
+
+def _hide(a):
+  if a.get('isAdult'):
+    return True
+  if _BLOCK_GENRES & set(a.get('genres') or []):
+    return True
+  return any(t.get('category') == 'Sexual Content' and t.get('isAdult')
+             for t in a.get('tags') or [])
+
+
+def _blur_cover(a):
+  if _BLUR_GENRES & set(a.get('genres') or []):
+    return True
+  return any(t.get('name') in _BLUR_TAGS for t in a.get('tags') or [])
 
 
 def _clean_desc(raw):
@@ -49,10 +77,10 @@ def _clean_desc(raw):
 
 
 def _items(media_list, take=24):
-  # AniList → item contract {id, title, image, image_full, synopsis, genres, score, year}
+  # AniList → item contract {id, title, image, image_full, synopsis, genres, score, year, blur_cover}
   out = []
   for a in media_list or []:
-    if a.get('isAdult'):  # NSFW (AniList adult flag) — never surface in UI
+    if _hide(a):  # adult/hentai — never surface in UI (see _hide)
       continue
     t = a.get('title') or {}
     img = a.get('coverImage') or {}
@@ -66,6 +94,7 @@ def _items(media_list, take=24):
       'genres': sorted(a.get('genres') or []),
       'score': round((a.get('averageScore') or 0) / 10, 2) or None,
       'year': (a.get('startDate') or {}).get('year'),
+      'blur_cover': _blur_cover(a),
     })
   return out[:take]
 
@@ -73,11 +102,11 @@ def _items(media_list, take=24):
 def _get(variables, take=24):
   # AniList intermittent 5xx/gateway → retry 1x (empty results aren't cached,
   # so transient errors don't stick; one retry covers web + RN).
-  # Overfetch +12 (cap 50) so filtering NSFW adults out in _items doesn't
+  # Overfetch +25 (cap 50) so filtering adult/hentai out in _items doesn't
   # shrink grids/search below the requested count.
   import time
-  variables = {**variables,
-               'perPage': min(50, int(variables.get('perPage', take)) + 12)}
+  _per = int(variables.get('perPage', take))
+  variables = {**variables, 'perPage': min(50, _per + 25)}
   last = None
   for attempt in range(2):
     try:

@@ -17,6 +17,7 @@ export interface Item {
   ep?: string
   genres?: string[]
   genre?: string[]
+  blur_cover?: boolean
 }
 
 export interface Ep {

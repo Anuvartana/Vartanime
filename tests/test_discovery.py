@@ -36,6 +36,34 @@ class DiscoveryItemsTest(unittest.TestCase):
         items = discovery._items([self._a(isAdult=True)], take=24)
         self.assertEqual(items, [])
 
+    def test_hentai_genre_hidden_outright(self):
+        items = discovery._items([self._a(genres=['Hentai'])], take=24)
+        self.assertEqual(items, [])
+
+    def test_adult_sexual_tag_hidden_outright(self):
+        items = discovery._items([self._a(tags=[
+            {'name': 'Tentacles', 'category': 'Sexual Content', 'isAdult': True},
+        ])], take=24)
+        self.assertEqual(items, [])
+
+    def test_ecchi_genre_kept_but_blurred(self):
+        items = discovery._items(
+            [self._a(genres=['Action', 'Ecchi'])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]['blur_cover'])
+
+    def test_nudity_tag_kept_but_blurred(self):
+        items = discovery._items([self._a(tags=[
+            {'name': 'Nudity', 'category': 'Cast-Traits', 'isAdult': False},
+        ])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]['blur_cover'])
+
+    def test_clean_item_not_blurred(self):
+        items = discovery._items([self._a()], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]['blur_cover'])
+
 
 if __name__ == '__main__':
     unittest.main()
