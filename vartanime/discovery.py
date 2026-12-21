@@ -49,6 +49,15 @@ _BLOCK_GENRES = {'Hentai'}
 _BLUR_GENRES = {'Ecchi'}
 _BLUR_TAGS = {'Nudity'}
 
+_LOOKUP_MIN = 0.8
+# Season/part suffixes that don't change identity of the base series on
+# provider scrapes ("... 2nd Season", "Part 2"). _normTitle strips these so
+# lookup matches the base AniList entry (Dark Summoner to Dekiteiru vs
+# "JK Dark Summoner to Deki......Teinai!?" shares only the english side).
+_LOOKUP_SUFFIX = re.compile(
+    r'\b(?:season\s*\d+|\d+(?:st|nd|rd|th)\s*season|part\s*\d+|cour\s*\d+|'
+    r'final\s*season|ova|ona|movie|special|pv)\b')
+
 
 def _hide(a):
   if a.get('isAdult'):
@@ -63,6 +72,83 @@ def _blur_cover(a):
   if _BLUR_GENRES & set(a.get('genres') or []):
     return True
   return any(t.get('name') in _BLUR_TAGS for t in a.get('tags') or [])
+
+
+_LOOKUP_QUERY = '''query ($search: String) {
+  Page(perPage: 3) {
+    media(type: ANIME, search: $search, sort: SEARCH_MATCH) {
+      id
+      isAdult
+      title { romaji english }
+      genres
+      tags { name category isAdult }
+    }
+  }
+}'''
+
+
+def _norm_title(s):
+  s = (s or '').lower()
+  s = _LOOKUP_SUFFIX.sub(' ', s)
+  s = re.sub(r'[^a-z0-9]+', ' ', s)
+  return ' '.join(s.split())
+
+
+@cached(ttl=3600)
+def lookup_flags(title):
+  # ponytail: per-title AniList SEARCH_MATCH, token-overlap guard (>=0.8
+  # seperti resolve._score) buat ngindarin match judul tetangga. Return
+  # None kalau miss/error → caller fail-open (item tetep tampil).
+  if not title:
+    return None
+  try:
+    payload = http_post_json(f'{BASE}/', {'query': _LOOKUP_QUERY,
+                                          'variables': {'search': title}})
+    media = (payload.get('data') or {}).get('Page', {}).get('media') or []
+  except Exception:
+    return None
+  want = set(_norm_title(title).split())
+  if not want:
+    return None
+  best = None
+  best_f1 = 0.0
+  for m in media:
+    t = m.get('title') or {}
+    # Score romaji and english separately: union-ing both token sets tanks
+    # precision (Dark Summoner to Dekiteiru romaji=4 tokens vs english
+    # "I'm Dating a Dark Summoner" = 5 — union 8 → precision 0.5 → F1 0.67
+    # < 0.8 despite exact romaji match). Take the best single-side F1.
+    for cand_s in (t.get('romaji'), t.get('english')):
+      cand = set(_norm_title(cand_s).split())
+      if not cand:
+        continue
+      inter = want & cand
+      if not inter:
+        continue
+      recall = len(inter) / len(want)
+      precision = len(inter) / len(cand)
+      f1 = 2 * recall * precision / (recall + precision)
+      if f1 > best_f1:
+        best_f1 = f1
+        best = m
+  if best is None or best_f1 < _LOOKUP_MIN:
+    return None
+  return {'hide': _hide(best), 'blur': _blur_cover(best)}
+
+
+def apply_nsfw_flags(items):
+  # Provider-scraped rail items carry no AniList metadata (title/url/image
+  # only) — lookup by title, drop hide-flagged, tag blur_cover on ecchi.
+  # Fail-open: miss/error → item passes through unflagged.
+  out = []
+  for it in items or []:
+    flags = lookup_flags(it.get('title') or '')
+    if flags and flags.get('hide'):
+      continue
+    if flags and flags.get('blur'):
+      it = {**it, 'blur_cover': True}
+    out.append(it)
+  return out
 
 
 def _clean_desc(raw):

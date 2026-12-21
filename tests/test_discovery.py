@@ -65,5 +65,46 @@ class DiscoveryItemsTest(unittest.TestCase):
         self.assertFalse(items[0]['blur_cover'])
 
 
+class DiscoveryApplyFlagsTest(unittest.TestCase):
+    def _item(self, **kw):
+        d = {'title': 'One Piece',
+             'url': 'https://otakudesu.la/series/one-piece/',
+             'image': 'https://img.example/x.jpg'}
+        d.update(kw)
+        return d
+
+    def test_hide_dropped_blur_tagged_clean_kept(self):
+        table = {
+            'Adult X': {'hide': True, 'blur': False},
+            'Ecchi Y': {'hide': False, 'blur': True},
+            'One Piece': {'hide': False, 'blur': False},
+        }
+        orig = discovery.lookup_flags
+        discovery.lookup_flags = \
+            lambda t: table.get(t)
+        try:
+            out = discovery.apply_nsfw_flags([
+                self._item(title='Adult X'),
+                self._item(title='Ecchi Y'),
+                self._item(title='One Piece'),
+            ])
+        finally:
+            discovery.lookup_flags = orig
+        self.assertEqual([i['title'] for i in out],
+                         ['Ecchi Y', 'One Piece'])
+        self.assertTrue(out[0]['blur_cover'])
+        self.assertNotIn('blur_cover', out[1])
+
+    def test_lookup_miss_fail_open(self):
+        orig = discovery.lookup_flags
+        discovery.lookup_flags = lambda t: None
+        try:
+            out = discovery.apply_nsfw_flags([self._item()])
+        finally:
+            discovery.lookup_flags = orig
+        self.assertEqual(len(out), 1)
+        self.assertNotIn('blur_cover', out[0])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -333,11 +333,12 @@ class _Handler(BaseHTTPRequestHandler):
       return self._json(200, {'results': discovery.search(q('q', ''), 8)})
     if tab == 'latest':
       # "Rilis Terbaru" rail: scrape home; fallback provider when empty.
-      # anoboy nonaktif — fallback ke animasu.
+      # anoboy nonaktif — fallback ke animasu. Items are provider-scraped
+      # (no AniList flags) → lookup by title, drop adult/hentai, blur ecchi.
       items = _load_plugin('otakudesu').latest()
       if not items:
         items = _load_plugin('animasu').latest()
-      return self._json(200, {'items': items})
+      return self._json(200, {'items': discovery.apply_nsfw_flags(items)})
     if tab == 'alpha':
       sort_map = {
         'alpha': 'TITLE_ROMAJI',
