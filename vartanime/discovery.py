@@ -30,19 +30,36 @@ _QUERY = '''query ($page: Int, $perPage: Int, $search: String, $season: MediaSea
 }'''
 
 
+# AniList descriptions can run 800+ chars; the UI shows them whole (detail
+# page) or capped at 3 lines (hero). Cut at the last space before the cap so
+# we never end mid-word, and mark it with an ellipsis. Short ones pass through.
+_DESC_CAP = 400
+
+
+def _clean_desc(raw):
+  txt = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', raw or '')).strip()
+  if len(txt) <= _DESC_CAP:
+    return txt
+  cut = txt[:_DESC_CAP]
+  sp = cut.rfind(' ')
+  if sp > 0:
+    cut = cut[:sp]
+  return cut.rstrip() + '…'
+
+
 def _items(media_list, take=24):
   # AniList → item contract {id, title, image, image_full, synopsis, genres, score, year}
   out = []
   for a in media_list or []:
     t = a.get('title') or {}
     img = a.get('coverImage') or {}
-    desc = re.sub(r'<[^>]+>', '', a.get('description') or '')
+    desc = _clean_desc(a.get('description') or '')
     out.append({
       'id': f"anilist-{a.get('id')}",
       'title': t.get('romaji') or t.get('english') or '',
       'image': img.get('large') or '',
       'image_full': img.get('extraLarge') or '',
-      'synopsis': desc.strip()[:400],
+      'synopsis': desc,
       'genres': sorted(a.get('genres') or []),
       'score': round((a.get('averageScore') or 0) / 10, 2) or None,
       'year': (a.get('startDate') or {}).get('year'),
