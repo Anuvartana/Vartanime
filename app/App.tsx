@@ -535,19 +535,33 @@ function AppInner() {
     if (resBusy || !stream) return
     setResBusy(true); setResErr(null)
     try {
-      const r = await api.play(opt.url, opt.label)
-      if (!r.stream) { setResErr(r.error || 'Gagal ganti resolusi.'); return }
-      const next = r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream
-      if (next === stream) return // resolusi yang sama persis — ga perlu swap
-      // Stream baru udah aman di tangan → baru sekarang baca posisi live.
-      const p = playerRef.current
-      const sec = p ? p.currentTime : 0
-      const playing = p ? p.playing : true
-      setCurRes(opt.label)
-      setSeekTo({ sec, playing, nonce: Date.now() })
-      setStream(next)
-    } catch (err) { setResErr(eMsg(err)) }
-    finally { setResBusy(false) }
+      // Coba SEMUA server di resolusi yang sama (urutan mergedDownloads) —
+      // server pertama per chip bisa aja mati total buat episode ini
+      // (probe live: nimegami BerkasDrive/FileDon/Pdrain 500 semua, Blogger
+      // sehat), jadi satu kegagalan ≠ resolusi ini gagal. Pola sama kayak
+      // playEp yang nyoba tiap opsi sampe satu yang stream.
+      const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
+      const cands = (resOpts || []).filter(o => keyOf(o.label) === keyOf(opt.label))
+      if (!cands.length) cands.push(opt)
+      let lastErr = 'Gagal ganti resolusi.'
+      for (const c of cands) {
+        try {
+          const r = await api.play(c.url, c.label)
+          if (!r.stream) { lastErr = r.error || lastErr; continue }
+          const next = r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream
+          if (next === stream) return // resolusi yang sama persis — ga perlu swap
+          // Stream baru udah aman di tangan → baru sekarang baca posisi live.
+          const p = playerRef.current
+          const sec = p ? p.currentTime : 0
+          const playing = p ? p.playing : true
+          setCurRes(c.label)
+          setSeekTo({ sec, playing, nonce: Date.now() })
+          setStream(next)
+          return
+        } catch (e) { lastErr = eMsg(e) }
+      }
+      setResErr(lastErr)
+    } finally { setResBusy(false) }
   }
 
   const handleDownload = (opt: DownloadOpt, ep: Ep) => {
@@ -1777,6 +1791,7 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
     }
     return out
   }, [resOpts])
+  const resKeyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
 
   return (
     <View style={[s.wrap, s.pagePad, s.player]}>
@@ -1802,7 +1817,7 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
           ) : resChips.map(o => {
             const m = o.label.match(/^\[(.+?)\]/)
             const name = m ? m[1] : 'Lainnya'
-            const on = (curRes || '') === o.label
+            const on = !!curRes && resKeyOf(curRes) === resKeyOf(o.label)
             return (
               <Pressable key={o.label + '|' + o.url} disabled={resBusy || on}
                          onPress={() => onChangeRes(o)}
