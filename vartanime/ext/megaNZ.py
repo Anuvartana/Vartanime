@@ -1,4 +1,5 @@
 # MEGA stream decrypt — moov-first faststart rebuild + prefetch thread.
+import os
 import random
 import sys
 import time
@@ -415,51 +416,75 @@ def _download_sequential(dl_link, k, iv, f, ready, stop, bytes_counter,
 # After a full sequential download, move moov to front so Range playback works.
 # If moov is already at front (faststart) or file isn't MP4, this is a no-op.
 def _reorder_moov_to_front(path):
+  # Streaming: walk box headers dari disk (bukan f.read() utuh — file 200MB
+  # dulu seluruhnya masuk RAM). Tulis tmp: prefix -> moov (patch in-RAM,
+  # ukurannya moov saja) -> mdat per chunk -> sisa, lalu os.replace.
+  # Semua guard layout lama dipertahankan persis.
   try:
+    total = os.path.getsize(path)
+    if total < 16:
+      return
     with open(path, 'rb') as f:
-      data = f.read()
-  except OSError:
+      f.seek(4)
+      if f.read(4) != b'ftyp':
+        return  # not MP4
+      # Walk top-level boxes: baca header 16B per posisi, seek loncat.
+      i = 0
+      mdat_start = moov_start = moov_size = 0
+      while i + 8 <= total:
+        f.seek(i)
+        hdr = f.read(16)
+        if len(hdr) < 8:
+          break
+        sz = int.from_bytes(hdr[0:4], 'big')
+        btype = hdr[4:8]
+        if sz == 1 and len(hdr) >= 16:  # 64-bit size extension
+          sz = int.from_bytes(hdr[8:16], 'big')
+        if sz < 8:
+          break
+        if btype == b'mdat':
+          mdat_start = i
+        if btype == b'moov':
+          moov_start = i
+          moov_size = sz
+        if i + sz > total:
+          break
+        i += sz
+    if not mdat_start or not moov_start or moov_size < 8:
+      return
+    moov_end = moov_start + moov_size
+    # moov already at front → faststart, nothing to do.
+    if moov_start < mdat_start:
+      return
+    # moov not at end of file → unexpected layout, skip reordering.
+    if moov_end < total:
+      return
+    delta = moov_size
+    tmp = path + '.tmp'
+    with open(path, 'rb') as src, open(tmp, 'wb') as dst:
+      def _copy_range(a, b):
+        src.seek(a)
+        left = b - a
+        while left > 0:
+          chunk = src.read(min(1024 * 1024, left))
+          if not chunk:
+            break
+          dst.write(chunk)
+          left -= len(chunk)
+      _copy_range(0, mdat_start)  # ftyp & friends
+      src.seek(moov_start)
+      moov = bytearray(src.read(moov_size))
+      _patch_moov(moov, 0, len(moov), delta)
+      dst.write(moov)
+      _copy_range(mdat_start, moov_start)  # original mdat data
+      _copy_range(moov_end, total)
+    os.replace(tmp, path)
+  except (OSError, NameError):
+    try:
+      os.remove(path + '.tmp')
+    except OSError:
+      pass
     return
-  if len(data) < 16 or data[4:8] != b'ftyp':
-    return  # not MP4
-  # Walk top-level boxes to find mdat and moov positions.
-  i, n = 0, len(data)
-  mdat_start = moov_start = moov_size = 0
-  while i + 8 <= n:
-    sz = int.from_bytes(data[i:i + 4], 'big')
-    btype = data[i + 4:i + 8]
-    if sz == 1 and i + 16 <= n:
-      sz = int.from_bytes(data[i + 8:i + 16], 'big')
-    if sz < 8:
-      break
-    if btype == b'mdat':
-      mdat_start = i
-    if btype == b'moov':
-      moov_start = i
-      moov_size = sz
-    if i + sz > n:
-      break
-    i += sz
-  if not mdat_start or not moov_start or moov_size < 8:
-    return
-  moov_end = moov_start + moov_size
-  # moov already at front → faststart, nothing to do.
-  if moov_start < mdat_start:
-    return
-  # moov not at end of file → unexpected layout, skip reordering.
-  if moov_end < len(data):
-    return
-  delta = moov_size
-  # Build new file: pre-mdat boxes + moov (offsets patched) + mdat data.
-  reorder = bytearray()
-  reorder += data[:mdat_start]  # ftyp & friends
-  moov = bytearray(data[moov_start:moov_end])
-  _patch_moov(moov, 0, len(moov), delta)
-  reorder += moov
-  reorder += data[mdat_start:moov_start]  # original mdat data
-  reorder += data[moov_end:]
-  with open(path, 'wb') as f:
-    f.write(reorder)
 
 
 def resolve_mega_file_stream(url, file_id, err=None):

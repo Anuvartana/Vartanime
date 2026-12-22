@@ -215,6 +215,77 @@ class AnimasuSearchTest(unittest.TestCase):
         self.assertEqual(len(final_calls), 1)  # FAIL sebelum fix: 2
 
 
+class MegaMoveTest(unittest.TestCase):
+    def test_move_file_replace_preferred(self):
+        # _move_file memakai os.replace dan fallback copy bila lintas fs.
+        import os
+        import tempfile
+        from vartanime import downloads
+        d = tempfile.mkdtemp()
+        src = os.path.join(d, 'src.mp4')
+        dst = os.path.join(d, 'dst.mp4')
+        with open(src, 'wb') as f:
+            f.write(b'x' * 100)
+        downloads._move_file(src, dst)
+        self.assertTrue(os.path.isfile(dst))
+        self.assertFalse(os.path.exists(src))
+        self.assertEqual(os.path.getsize(dst), 100)
+
+    def test_reorder_moov_streaming(self):
+        # MP4 sintetis: ftyp + mdat + moov di akhir → setelah reorder:
+        # ftyp + moov(patched) + mdat, isi byte-identik selain urutan.
+        import os
+        import tempfile
+        from vartanime.ext.megaNZ import _reorder_moov_to_front, _patch_moov
+
+        def box(typ, payload):
+            return (len(payload) + 8).to_bytes(4, 'big') + typ + payload
+
+        ftyp = box(b'ftyp', b'isom' + b'\x00' * 8)
+        mdat_payload = b'M' * 5000
+        mdat = box(b'mdat', mdat_payload)
+        # moov dengan satu chunk offset absolut (stco) yang harus dipatch +delta
+        moov_payload = b'\x00' * 4 + (len(ftyp)).to_bytes(4, 'big')
+        moov = box(b'moov', moov_payload)
+        orig = ftyp + mdat + moov
+
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'f.mp4')
+        with open(p, 'wb') as f:
+            f.write(orig)
+        _reorder_moov_to_front(p)
+        got = open(p, 'rb').read()
+        # Layout baru: ftyp | moov | mdat — panjang sama persis.
+        self.assertEqual(len(got), len(orig))
+        self.assertEqual(got[:len(ftyp)], ftyp)
+        self.assertEqual(got[len(ftyp):len(ftyp) + 4], len(moov).to_bytes(4, 'big'))
+        self.assertEqual(got[len(ftyp) + 4:len(ftyp) + 8], b'moov')
+        # mdat payload utuh di belakang moov
+        self.assertTrue(got.endswith(mdat_payload))
+        self.assertEqual(got[len(ftyp) + len(moov):len(ftyp) + len(moov) + 8],
+                         len(mdat).to_bytes(4, 'big') + b'mdat')
+        # offset di moov hasil patch = nilai lama + delta (ukuran moov)
+        patched = bytearray(moov)
+        _patch_moov(patched, 0, len(patched), len(moov))
+        self.assertEqual(bytes(patched), got[len(ftyp):len(ftyp) + len(moov)])
+
+    def test_reorder_noop_when_moov_first(self):
+        import os
+        import tempfile
+        from vartanime.ext.megaNZ import _reorder_moov_to_front
+
+        def box(typ, payload):
+            return (len(payload) + 8).to_bytes(4, 'big') + typ + payload
+
+        orig = box(b'ftyp', b'isom' + b'\x00' * 8) + box(b'moov', b'\x00' * 16) + box(b'mdat', b'D' * 100)
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, 'g.mp4')
+        with open(p, 'wb') as f:
+            f.write(orig)
+        _reorder_moov_to_front(p)
+        self.assertEqual(open(p, 'rb').read(), orig)
+
+
 class JobsPruneTest(unittest.TestCase):
     def test_jobs_pruned_to_recent(self):
         from vartanime import server

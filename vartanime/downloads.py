@@ -54,6 +54,16 @@ def _redirects_to_mega(url):
   return _redirect_is_mega(url)
 
 
+def _move_file(src, dst):
+  # os.replace bila filesystem sama (hindari tulis 2x); lintas drive
+  # (temp Mega di %TEMP% vs Downloads bisa beda drive) -> copy + remove src.
+  try:
+    os.replace(src, dst)
+  except OSError:
+    shutil.copy2(src, dst)
+    os.remove(src)
+
+
 def _safe_name(title):
   # Filesystem-safe episode filename stem (shared by dest-path + download fns).
   return "".join(c if c.isalnum() or c in " .-_()[]" else "_" for c in title)[:100]
@@ -156,9 +166,7 @@ def _download_mega(server_url, safe, downloads_dir, out=None, agg=None):
       return None, 0, "Download incomplete"
 
     dest = os.path.join(downloads_dir, f"{safe}.mp4")
-    shutil.copy2(path, dest)
-    if os.path.exists(path):
-      os.remove(path)
+    _move_file(path, dest)
     return dest, size, None
   except Exception as e:
     print_error(f"Download failed: {e}")
