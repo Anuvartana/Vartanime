@@ -109,7 +109,7 @@ uv run python -m vartanime.app --dev    # window pywebview + debug, port 8756
 | 🖥️ Windows EXE | `uv sync` lalu `uv run python build_exe.py` | `dist/Vartanime.exe` (PyInstaller onefile + pywebview) |
 | 🤖 Android APK | `cd app/android && ./gradlew :app:assembleRelease` | `app-release.apk` (standalone, bundle JS ikut ke-embed) |
 
-> Catatan: versi di semua target disamain di **1.0.0** — `pyproject.toml`, `app/app.json`, `app/package.json`, `app/android/app/build.gradle`, dan `version_info.txt` (metadata EXE) harus kompak dalam satu commit kalo mau bump. Build Android lewat Chaquopy butuh **Python 3.13** buat `CHAQUOPY_PYTHON`.
+> Catatan: versi di semua target disamain di **1.0.1** — `pyproject.toml`, `app/app.json`, `app/package.json`, `app/android/app/build.gradle`, dan `version_info.txt` (metadata EXE) harus kompak dalam satu commit kalo mau bump. Build Android lewat Chaquopy butuh **Python 3.13** buat `CHAQUOPY_PYTHON`.
 
 ---
 
