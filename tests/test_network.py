@@ -91,6 +91,18 @@ class PickScraperTest(unittest.TestCase):
         self.assertEqual(pick_scraper('https://link.desustream.com/?id=1', '[720p] Mega 1')[0], 'mega')
 
 
+class CacheBoundTest(unittest.TestCase):
+    def test_cached_evicts_oldest(self):
+        from vartanime.plugins._base import cached, _CACHE, _CACHE_AT, _PERSIST
+        _CACHE.clear(); _CACHE_AT.clear(); _PERSIST.clear()
+        @cached(ttl=300)
+        def f(x):
+            return x
+        for i in range(600):
+            f(i)
+        self.assertLessEqual(len(_CACHE), 512)  # FAIL sebelum fix (600)
+
+
 class DesustreamCacheTest(unittest.TestCase):
     def test_desustream_verdict_cached(self):
         from vartanime import downloads

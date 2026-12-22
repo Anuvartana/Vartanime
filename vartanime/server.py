@@ -36,6 +36,23 @@ _PLAY_CACHE = os.path.join(os.path.expanduser("~"), ".vartanime", "play")
 _mega_streams = {}
 _mega_stream_seq = [0]
 _mega_stream_lock = threading.Lock()
+_MEGA_STREAM_TTL = 600  # detik: entry mati + thread selesai dibuang (reaper ringan)
+
+def _reap_mega_streams():
+  # ponytail: dipanggil dari _mega_progress + registrasi stream baru — tanpa
+  # timer/thread tambahan. Buang entry yang thread-nya mati DAN ts > TTL,
+  # sekalian hapus temp file-nya (kebocoran disk %TEMP% kalau tidak).
+  now = time.time()
+  with _mega_stream_lock:
+    stale = [(sid, info) for sid, info in _mega_streams.items()
+             if not info['thread'].is_alive() and now - info.get('ts', now) > _MEGA_STREAM_TTL]
+    for sid, _ in stale:
+      _mega_streams.pop(sid, None)
+  for _, info in stale:
+    try:
+      os.remove(info['path'])
+    except OSError:
+      pass
 # Buffer threshold buat /api/play Mega: stream baru dikasih ke player setelah
 # buffer ini penuh (biar playable). Frontend poll /api/mega-progress/<sid>
 # buat nunjukin persen buffering-nya — persen dihitung dari target ini
@@ -76,9 +93,14 @@ def _prune_jobs_locked():
 _job_seq = [0]
 
 
+_PROVIDERS = None
+
 def _providers():
-  return [m.name for m in pkgutil.iter_modules(plugins.__path__)
-          if not m.name.startswith('_')]
+  global _PROVIDERS
+  if _PROVIDERS is None:
+    _PROVIDERS = [m.name for m in pkgutil.iter_modules(plugins.__path__)
+                  if not m.name.startswith('_')]
+  return _PROVIDERS
 
 
 def _load_plugin(name):
@@ -635,6 +657,7 @@ class _Handler(BaseHTTPRequestHandler):
     # Frontend poll /api/mega-progress/<sid> sampe ready, baru buka player.
     # Thread download jalan di background; cancel via /api/mega-cancel/<sid>
     # kalo user pindah/gagal (biar ga ngunduh full-file sia-sia).
+    _reap_mega_streams()
     with _mega_stream_lock:
       _mega_stream_seq[0] += 1
       sid = _mega_stream_seq[0]
@@ -654,6 +677,7 @@ class _Handler(BaseHTTPRequestHandler):
     # selesai = 100%). ready = buffer pertama cukup buat player buka
     # (ready event / threshold / file selesai); done = thread beres
     # (gagal kalo bytes < file_size pas done).
+    _reap_mega_streams()
     with _mega_stream_lock:
       info = _mega_streams.get(sid)
     if info is None:

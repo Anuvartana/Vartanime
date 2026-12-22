@@ -126,6 +126,7 @@ def http_download(url, dest, desc, timeout=30, out=None, on_total=None, on_bytes
 _CACHE = {}
 _CACHE_AT = {}
 _PERSIST = set()  # keys that survive cache_clear() — the big catalog
+_CACHE_MAX = 512
 
 # Memoize with a TTL in seconds. Skips caching empty results.
 # persist=True → the entry survives cache_clear() (used for the catalog).
@@ -143,6 +144,13 @@ def cached(ttl=300, persist=False):
         _CACHE_AT[key] = now
         if persist:
           _PERSIST.add(key)
+        # ponytail: FIFO eviction (dict urutan insert), bukan LRU — entry
+        # yang diakses ulang tidak pindah posisi. Cukup untuk pola cache ini.
+        if len(_CACHE) > _CACHE_MAX:
+          for old in list(_CACHE)[:len(_CACHE) - _CACHE_MAX]:
+            _CACHE.pop(old, None)
+            _CACHE_AT.pop(old, None)
+            _PERSIST.discard(old)
       return val
     return wrap
   return dec
