@@ -74,6 +74,23 @@ class StaticHeadersTest(unittest.TestCase):
         self.assertIn('immutable', h['Cache-Control'])
 
 
+class PickScraperTest(unittest.TestCase):
+    def test_pick_scraper_routes(self):
+        from vartanime.server import pick_scraper
+        self.assertEqual(pick_scraper('https://www.blogger.com/video.g?token=x', '[720p] Blogger 1')[0], 'blogger')
+        self.assertEqual(pick_scraper('https://filedon.co/embed/abc', '[720p] FileDon 1')[0], 'filedon')
+        self.assertEqual(pick_scraper('https://mega.nz/file/x#k', '[720p] Mega 1')[0], 'mega')
+        self.assertEqual(pick_scraper('https://pixeldrain.com/u/x', '[720p] PixelDrain 1')[0], 'pdrain')
+
+    def test_pick_scraper_misc(self):
+        from vartanime.server import pick_scraper
+        self.assertEqual(pick_scraper('https://yourupload.com/embed/x', '[720p] YourUpload 1')[0], 'yourupload')
+        self.assertEqual(pick_scraper('https://berkasdrive.example/download/x', '[720p] BerkasDrive 1')[0], 'berkasdrive')
+        self.assertEqual(pick_scraper('https://drive.google.com/file/x', '[720p] GDrive 1')[0], 'gdrive')
+        # label mega menang walau URL bukan mega (jalur _play/_play_cache_worker)
+        self.assertEqual(pick_scraper('https://link.desustream.com/?id=1', '[720p] Mega 1')[0], 'mega')
+
+
 class JobsPruneTest(unittest.TestCase):
     def test_jobs_pruned_to_recent(self):
         from vartanime import server

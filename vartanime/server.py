@@ -25,7 +25,7 @@ from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
 from .ext import berkasdrive, blogger, filedon, gdrive, megaNZ, pdrain, yourupload
 from .ext.megaNZ import _is_faststart, _mega_fid, _moov_complete
-from .plugins._base import HEADERS, http_stream, resolve_url
+from .plugins._base import HEADERS, http_download, http_stream, resolve_url
 
 _DL_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
 # Embedded player (Kotlin/JavaFX) cache: downloads the full file first — MP4
@@ -113,33 +113,39 @@ def _quality_of(label):
   return m.group(1).lower() if m else None
 
 
+# Satu-satunya tempat routing ext. Urutan penting: mega dulu (label non-Mega
+# yang redirect ke Mega disengaja TIDAK diteruskan ke Mega di jalur _play —
+# lihat komentar di _play), lalu host spesifik. Return (kind, scraper|None):
+# mega -> scraper None (jalur download/stream Mega beda sendiri).
+def pick_scraper(server_url, label):
+  low = (label or '').lower()
+  url_low = (server_url or '').lower()
+  if 'mega' in low or _is_mega_link(server_url):
+    return ('mega', None)
+  if 'blogger' in low or 'blogger.com/video.g' in url_low:
+    return ('blogger', lambda u: blogger.scrape(u, _quality_of(label)))
+  if 'yourupload' in low or 'yourupload.com' in url_low:
+    return ('yourupload', yourupload.scrape)
+  if 'filedon' in low or 'filedon.co' in url_low:
+    return ('filedon', filedon.scrape)
+  if 'berkasdrive' in low or 'berkasdrive' in url_low or ('/download/' in url_low and 'nimegami' in url_low):
+    return ('berkasdrive', berkasdrive.scrape)
+  if 'gdrive' in low or 'gdriveplayer' in url_low or 'drive.google.com' in url_low or 'xtwap' in url_low or 'gdplayer' in url_low:
+    return ('gdrive', gdrive.scrape)
+  return ('pdrain', pdrain.scrape)
+
+
 def _dl_worker(jid, server_url, title, label=''):
   out = io.StringIO()
   agg = _JobBar(jid)
   try:
-    if _is_mega_link(server_url):
+    kind, scraper = pick_scraper(server_url, label)
+    if kind == 'mega':
       dest, size, reason = _download_mega(server_url, _safe_name(title), _DL_DIR,
                                           out=out, agg=agg)
-    elif 'gdrive' in server_url.lower():
-      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg, scraper=gdrive.scrape)
-    elif 'blogger' in server_url.lower() or 'blogger' in label.lower():
-      q = _quality_of(label)
-      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg,
-                                            scraper=lambda u: blogger.scrape(u, q))
-    elif 'yourupload' in server_url.lower() or 'yourupload' in label.lower():
-      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg, scraper=yourupload.scrape)
-    elif 'filedon' in server_url.lower() or 'filedon' in label.lower():
-      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg, scraper=filedon.scrape)
-    elif 'berkasdrive' in server_url.lower() or 'berkasdrive' in label.lower():
-      dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg, scraper=berkasdrive.scrape)
     else:
       dest, size, reason = _download_pdrain(server_url, _safe_name(title), _DL_DIR,
-                                            out=out, agg=agg)
+                                            out=out, agg=agg, scraper=scraper)
   except Exception as e:
     dest, size, reason = None, 0, str(e)
   with _jobs_lock:
@@ -181,21 +187,10 @@ def _play_direct_url(server_url, label):
   # Resolve server_url → direct file URL via scraper yang sama kayak _play.
   # Return None kalo nggak ke-resolve / jalur Mega (Mega nggak punya direct
   # URL — decrypt stream-nya beda, tetap full-download di play-cache).
-  low = label.lower()
-  url_low = server_url.lower()
-  if 'mega' in low or _is_mega_link(server_url):
+  kind, scraper = pick_scraper(server_url, label)
+  if kind == 'mega':
     return None
-  if 'blogger' in low or 'blogger.com/video.g' in url_low:
-    return blogger.scrape(server_url, _quality_of(label))
-  if 'yourupload' in low or 'yourupload.com' in url_low:
-    return yourupload.scrape(server_url)
-  if 'filedon' in low or 'filedon.co' in url_low:
-    return filedon.scrape(server_url)
-  if 'berkasdrive' in low or 'berkasdrive' in url_low or ('/download/' in url_low and 'nimegami' in url_low):
-    return berkasdrive.scrape(server_url)
-  if 'gdrive' in low or 'gdriveplayer' in url_low or 'drive.google.com' in url_low or 'xtwap' in url_low or 'gdplayer' in url_low:
-    return gdrive.scrape(server_url)
-  return pdrain.scrape(server_url)
+  return scraper(server_url)
 
 
 def _play_cache_worker(jid, server_url, label):
@@ -217,32 +212,28 @@ def _play_cache_worker(jid, server_url, label):
       mode = 'cache'
     else:
       # Faststart? Probe direct URL-nya — streamable = ga usah download utuh.
-      direct = _play_direct_url(server_url, label)
+      kind, scraper = pick_scraper(server_url, label)
+      direct = None if kind == 'mega' else scraper(server_url)
       fast, total = _probe_faststart(direct) if direct else (False, 0)
       if fast and direct:
         dest = '/api/stream?url=' + quote(direct, safe='')
         size, reason, mode = total, None, 'stream'
-      elif 'mega' in label.lower() or _is_mega_link(server_url):
+      elif kind == 'mega':
         dest, size, reason = _download_mega(server_url, h, _PLAY_CACHE, out=out, agg=agg)
-      elif 'gdrive' in label.lower() or 'gdriveplayer' in server_url.lower() or 'drive.google.com' in server_url.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                              out=out, agg=agg, scraper=gdrive.scrape)
-      elif 'blogger' in label.lower() or 'blogger' in server_url.lower():
-        q = _quality_of(label)
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                              out=out, agg=agg,
-                                              scraper=lambda u: blogger.scrape(u, q))
-      elif 'yourupload' in label.lower() or 'yourupload' in server_url.lower():
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                              out=out, agg=agg, scraper=yourupload.scrape)
-      elif 'filedon' in label.lower() or 'filedon' in server_url.lower():
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                              out=out, agg=agg, scraper=filedon.scrape)
-      elif 'berkasdrive' in label.lower() or 'berkasdrive' in server_url.lower():
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                              out=out, agg=agg, scraper=berkasdrive.scrape)
+      elif direct:
+        # Scrape probe di atas dipakai ulang buat download — http_download
+        # langsung ke final_url itu, bukan resolve ulang. direct URL dari
+        # scraper bisa expired/signed; probe HTTP baru jalan <1 menit lalu.
+        dest = os.path.join(_PLAY_CACHE, h + '.mp4')
+        size = http_download(direct, dest,
+                             f"⬇ Downloading {label}...",
+                             out=out,
+                             on_total=(lambda n: agg.add_total(label, n)) if agg else None,
+                             on_bytes=(lambda n: agg.add_done(n)) if agg else None)
+        reason = None
       else:
-        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg, scraper=scraper)
   except Exception as e:
     dest, size, reason = None, 0, str(e)
   with _jobs_lock:
@@ -593,50 +584,29 @@ class _Handler(BaseHTTPRequestHandler):
   def _play(self, body):
     try:
       url = body.get('server_url', '')
-      label = body.get('label', '').lower()
-      # Blogger embed (otakudesu.la mirrors): token page → googlevideo URL.
-      # Height comes from the label bracket ([720p] …) the user picked.
-      if 'blogger' in label or 'blogger.com/video.g' in url.lower():
-        target = blogger.scrape(url, _quality_of(body.get('label', '')))
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-        return self._json(500, {'error': 'Gagal resolve stream Blogger.'})
-      # YourUpload embed (animasu mirrors): embed page → vidcache MP4.
-      if 'yourupload' in label or 'yourupload.com' in url.lower():
-        target = yourupload.scrape(url)
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-        return self._json(500, {'error': 'Gagal resolve stream YourUpload.'})
-      # FileDon embed (oploverz mirrors): embed page → signed R2 MP4.
-      if 'filedon' in label or 'filedon.co' in url.lower():
-        target = filedon.scrape(url)
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-        return self._json(500, {'error': 'Gagal resolve stream FileDon.'})
-      # BerkasDrive download path (nimegami mirrors): interstitial → direct MP4.
-      if 'berkasdrive' in label or 'berkasdrive' in url.lower() or '/download/' in url.lower() and 'nimegami' in url.lower():
-        target = berkasdrive.scrape(url)
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-        return self._json(500, {'error': 'Gagal resolve stream BerkasDrive.'})
-      # Route by label (server name) + URL — mirrors the download routing.
-      if 'mega' in label or 'mega' in url.lower():
+      raw_label = body.get('label', '')
+      # Routing satu tempat (pick_scraper). Mega di _play HANYA dari label/URL
+      # yang mengandung 'mega' langsung — _is_mega_link (redirect desustream)
+      # SENGAJA tidak dipakai di sini: opsi non-Mega yang redirect ke Mega
+      # harus error eksplisit, bukan fallback diam-diam ke mega stream
+      # (download full-file rakus + buffering lama, frontend ga tau harus
+      # warning). tryPlay lanjut ke opsi berikut.
+      low = raw_label.lower()
+      url_low = url.lower()
+      if 'mega' in low or 'mega' in url_low:
         return self._play_mega_stream(url)
-      if 'gdrive' in label or 'gdriveplayer' in url.lower() or 'drive.google.com' in url.lower() or 'xtwap' in url.lower() or 'gdplayer' in url.lower():
-        target = gdrive.scrape(url)
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-      elif not ('mega' in label or 'mega' in url.lower()):
-        # Label non-Mega tapi scrape gagal: JANGAN fallback diam-diam ke Mega
-        # stream (itu download full-file rakus + buffering lama, dan frontend
-        # ga tau harus warning). Kasih error; tryPlay lanjut opsi berikut.
-        # ponytail: intermediary yang 302 ke Mega tanpa label Mega tetap
-        # gagal di sini — itu disengaja, Mega cuma buat opsi berlabel Mega.
-        return self._json(500, {'error': 'Gagal resolve stream.'})
-      target = pdrain.scrape(url)
+      kind, scraper = pick_scraper(url, raw_label)
+      # pick_scraper bisa balas 'mega' dari redirect desustream — untuk _play
+      # itu diperlakukan sebagai pdrain gagal-resolve (aturan di atas), jadi
+      # jalur mega dari pick_scraper TIDAK pernah dieksekusi di sini.
+      if kind == 'mega':
+        kind, scraper = 'pdrain', pdrain.scrape
+      target = scraper(url)
       if target:
         return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-      return self._json(500, {'error': 'Gagal resolve stream.'})
+      err_name = {'blogger': 'Blogger', 'yourupload': 'YourUpload',
+                  'filedon': 'FileDon', 'berkasdrive': 'BerkasDrive'}.get(kind)
+      return self._json(500, {'error': f'Gagal resolve stream {err_name}.' if err_name else 'Gagal resolve stream.'})
     except Exception as e:
       return self._err(e)
 
