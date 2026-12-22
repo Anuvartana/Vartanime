@@ -187,7 +187,6 @@ function AppInner() {
   const [progressCtx, setProgressCtx] = useState<ProgressCtx | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [jobs, setJobs] = useState<Job[]>([])
   const scrollRef = useRef<ScrollView>(null)
   // Enrich background yang lagi jalan buat anime yang lagi kebuka — dipinjam
   // `pick`/`playEp` biar episode yang diklik cepat tetap ikut plugin lain.
@@ -247,11 +246,6 @@ function AppInner() {
     if (view !== 'home') return
     api.continueWatching().then(r => setContinueItems(r.items ?? [])).catch(() => {})
   }, [view])
-
-  useEffect(() => {
-    const t = setInterval(() => api.jobs().then(r => setJobs(r.jobs)).catch(() => {}), 1500)
-    return () => clearInterval(t)
-  }, [])
 
   // BackHandler Android: player → anime → home(tab) → exit OS
   useEffect(() => {
@@ -979,7 +973,7 @@ function AppInner() {
         </Modal>
       )}
 
-      {jobs.length > 0 && <JobToasts jobs={jobs} />}
+      <JobToasts />
     </View>
   )
 }
@@ -2228,12 +2222,29 @@ function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
 
 /* ── Jobs & footer ──────────────────────────────────────── */
 
-interface JobToastsProps {
-  jobs: Job[]
-}
-
-function JobToasts({ jobs }: JobToastsProps) {
+function JobToasts() {
   const { C, s } = useTheme()
+  const [jobs, setJobs] = useState<Job[]>([])
+  useEffect(() => {
+    let stop = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const tick = async () => {
+      if (stop) return
+      if (Platform.OS === 'web' && typeof document !== 'undefined' && document.hidden) {
+        timer = setTimeout(tick, 3000); return
+      }
+      try {
+        const r = await api.jobs()
+        if (stop) return
+        setJobs(r.jobs)
+        const active = r.jobs.some(j => j.status === 'running')
+        timer = setTimeout(tick, active ? 1500 : 8000) // idle: cek jarang, bukan berhenti total
+      } catch { if (!stop) timer = setTimeout(tick, 5000) }
+    }
+    tick()
+    return () => { stop = true; if (timer) clearTimeout(timer) }
+  }, [])
+  if (jobs.length === 0) return null
   return (
     <View style={[s.jobToasts, { pointerEvents: 'none' }]}>
       {jobs.slice(-3).map(j => (
