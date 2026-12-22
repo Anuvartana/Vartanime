@@ -123,6 +123,98 @@ class DesustreamCacheTest(unittest.TestCase):
             downloads.resolve_url = orig
 
 
+class AnimasuSearchTest(unittest.TestCase):
+    def test_animasu_slug_probe_single_parse(self):
+        # Hasil search pada fixture mini: 1 card native + slug redirect.
+        # Assertion: isi hasil benar DAN fetch_soup(final) terpanggil 1x.
+        import json as _json
+        from vartanime.plugins import animasu
+
+        soup_calls = []
+
+        class FakeEl:
+            def __init__(self, text='', attrs=None):
+                self._text = text
+                self._attrs = attrs or {}
+            def get_text(self, strip=False):
+                return self._text.strip() if strip else self._text
+            def get(self, k, default=None):
+                return self._attrs.get(k, default)
+            def __getitem__(self, k):
+                return self._attrs[k]
+            def find(self, tag, **kw):
+                return None
+            def select_one(self, sel):
+                return None
+            def select(self, sel):
+                return []
+
+        class FakeSoup:
+            def __init__(self, url):
+                self.url = url
+            def find(self, tag):
+                if tag == 'h1' and self.url.endswith('/anime/one-piece/'):
+                    return FakeEl('One Piece Sub Indo')
+                return None
+            def select_one(self, sel):
+                if sel == '.thumb img' and self.url.endswith('/anime/one-piece/'):
+                    return FakeEl(attrs={'src': 'https://img.example/op.jpg'})
+                return None
+            def select(self, sel):
+                # native search page: 1 card
+                if self.url.startswith(f'{animasu.BASE}/?s='):
+                    a = FakeEl(attrs={'href': 'https://v21.animasu.dog/anime/one-piece/'})
+                    img = FakeEl(attrs={'src': 'https://img.example/op.jpg'})
+                    tt = FakeEl('One Piece')
+                    card = _FakeCard(a, img, tt)
+                    return [card]
+                return []
+
+        class _FakeCard:
+            def __init__(self, a, img, tt):
+                self._a, self._img, self._tt = a, img, tt
+            def find(self, tag, href=False):
+                if tag == 'a':
+                    return self._a
+                if tag == 'img':
+                    return self._img
+                return None
+            def select_one(self, sel):
+                if sel == '.tt':
+                    return self._tt
+                return None
+
+        def fake_fetch_soup(url, timeout=15):
+            soup_calls.append(url)
+            return FakeSoup(url)
+
+        def fake_http_get(url, timeout=15, headers=None):
+            if '/anime/one-piece/' in url:
+                return ('https://v21.animasu.dog/anime/one-piece/', 200, {}, b'<html></html>')
+            if '/wp-json/' in url:
+                body = _json.dumps([{'title': 'One Piece', 'url': 'https://v21.animasu.dog/anime/one-piece/'}]).encode()
+                return (url, 200, {}, body)
+            return (url, 404, {}, b'')
+
+        orig_fetch = animasu.fetch_soup
+        orig_get = animasu.http_get
+        animasu.fetch_soup = fake_fetch_soup
+        animasu.http_get = fake_http_get
+        try:
+            out = animasu.search_anime('One Piece')
+        finally:
+            animasu.fetch_soup = orig_fetch
+            animasu.http_get = orig_get
+
+        urls = [i['url'] for i in out]
+        self.assertIn('https://v21.animasu.dog/anime/one-piece/', urls)
+        base = [i for i in out if i['url'] == 'https://v21.animasu.dog/anime/one-piece/'][0]
+        self.assertEqual(base['title'], 'One Piece')
+        self.assertEqual(base['image'], 'https://img.example/op.jpg')
+        final_calls = [u for u in soup_calls if u.endswith('/anime/one-piece/')]
+        self.assertEqual(len(final_calls), 1)  # FAIL sebelum fix: 2
+
+
 class JobsPruneTest(unittest.TestCase):
     def test_jobs_pruned_to_recent(self):
         from vartanime import server

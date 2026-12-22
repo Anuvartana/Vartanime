@@ -1,6 +1,7 @@
 # Animasu provider (v21.animasu.dog — WP animestream theme): search, latest,
 # catalog, info, episodes, video mirrors. Cards = div.bs > a (img + .tt title).
 import base64
+import concurrent.futures
 import json
 import re
 import urllib.parse
@@ -36,61 +37,64 @@ def search_anime(query):
   # merge native cards (with images) + WP REST search (full result set,
   # title/url only) + an exact-slug probe of the canonical detail page.
   # The resolver's _score then picks the base series over the spin-off.
+  # Tiga leg jalan paralel (native / REST / slug probe); merge serial di
+  # urutan lama (native → REST → slug) supaya dedupe + urutan hasil tidak
+  # berubah. ponytail: kumpulkan per-leg lalu merge — thread tidak menyentuh
+  # out/seen sama sekali, tidak perlu lock.
   q = query.replace(' ', '+')
-  out, seen = [], set()
 
-  def _push(item):
-    u = item.get('url') or ''
-    if u and u not in seen:
-      seen.add(u)
-      out.append(item)
+  def _native():
+    return _cards(fetch_soup(f'{BASE}/?s={q}'))
 
-  for c in _cards(fetch_soup(f'{BASE}/?s={q}')):
-    _push(c)
+  def _rest():
+    # WP REST search — same 28-result set for One Piece, no 10-card cap.
+    # ponytail: no images here; the native cards carry the posters for the
+    # hits that overlap, REST-only hits just get an empty image.
+    try:
+      rest_q = urllib.parse.quote(query)
+      _, _, _, body = http_get(
+        f'{BASE}/wp-json/wp/v2/search?search={rest_q}&per_page=100',
+        timeout=15, headers=HEADERS)
+      return [{'title': d.get('title') or '', 'url': d.get('url') or '',
+               'image': '', 'image_full': ''}
+              for d in json.loads(body.decode('utf-8', 'replace'))]
+    except Exception:
+      return []  # REST down → native cards alone still work
 
-  # WP REST search — same 28-result set for One Piece, no 10-card cap.
-  # ponytail: no images here; the native cards above carry the posters for
-  # the hits that overlap, REST-only hits just get an empty image.
-  try:
-    rest_q = urllib.parse.quote(query)
-    _, _, _, body = http_get(
-      f'{BASE}/wp-json/wp/v2/search?search={rest_q}&per_page=100',
-      timeout=15, headers=HEADERS)
-    for d in json.loads(body.decode('utf-8', 'replace')):
-      _push({'title': d.get('title') or '', 'url': d.get('url') or '',
-             'image': '', 'image_full': ''})
-  except Exception:
-    pass  # REST down → native cards alone still work
-
-  # Exact-slug probe: /anime/<slugified-title>/ redirects to the canonical
-  # entry (e.g. one-piece → op-indonesia). Only kept when the slug matches
-  # the query exactly (after _norm-ish cleanup) so we don't inject junk.
-  slug = re.sub(r'[^a-z0-9]+', '-', query.lower()).strip('-')
-  if slug:
+  def _slug():
+    # Exact-slug probe: /anime/<slugified-title>/ redirects to the canonical
+    # entry (e.g. one-piece → op-indonesia). Only kept when the slug matches
+    # the query exactly (after _norm-ish cleanup) so we don't inject junk.
+    slug = re.sub(r'[^a-z0-9]+', '-', query.lower()).strip('-')
+    if not slug:
+      return []
     try:
       final, status, _, _ = http_get(f'{BASE}/anime/{slug}/', timeout=10, headers=HEADERS)
-      if status == 200 and '/anime/' in final:
-        # Title from the landing page itself (h1 minus "Sub Indo").
-        title = ''
-        try:
-          soup = fetch_soup(final)
-          h1 = soup.find('h1')
-          title = h1.get_text(strip=True) if h1 else ''
-          title = re.sub(r'\s*Sub Indo\s*$', '', title)
-        except Exception:
-          pass
-        img = ''
-        if title:
-          try:
-            thumb = fetch_soup(final).select_one('.thumb img')
-            img = (thumb.get('src') or '') if thumb else ''
-          except Exception:
-            pass
-        _push({'title': title or query, 'url': final,
-               'image': img, 'image_full': full_image(img)})
+      if status != 200 or '/anime/' not in final:
+        return []
+      # Satu parse soup untuk h1 + thumb — dulu fetch_soup(final) dipanggil
+      # dua kali (title lalu thumb).
+      soup = fetch_soup(final)
+      h1 = soup.find('h1')
+      title = h1.get_text(strip=True) if h1 else ''
+      title = re.sub(r'\s*Sub Indo\s*$', '', title)
+      thumb = soup.select_one('.thumb img')
+      img = (thumb.get('src') or '') if thumb else ''
+      return [{'title': title or query, 'url': final,
+               'image': img, 'image_full': full_image(img)}]
     except Exception:
-      pass  # slug guess miss (404) is fine — search results above stand
+      return []  # slug guess miss (404) is fine — search results above stand
 
+  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+    native, rest, slug_items = list(ex.map(lambda f: f(), [_native, _rest, _slug]))
+
+  out, seen = [], set()
+  for leg in (native, rest, slug_items):
+    for item in leg:
+      u = item.get('url') or ''
+      if u and u not in seen:
+        seen.add(u)
+        out.append(item)
   return out
 
 
