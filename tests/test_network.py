@@ -91,6 +91,26 @@ class PickScraperTest(unittest.TestCase):
         self.assertEqual(pick_scraper('https://link.desustream.com/?id=1', '[720p] Mega 1')[0], 'mega')
 
 
+class DesustreamCacheTest(unittest.TestCase):
+    def test_desustream_verdict_cached(self):
+        from vartanime import downloads
+        downloads._REDIRECT_VERDICT.clear()
+        calls = []
+        def fake_resolve(url, timeout=15):
+            calls.append(url)
+            return 'https://mega.nz/file/x#k'
+        orig = downloads.resolve_url
+        downloads.resolve_url = fake_resolve
+        try:
+            self.assertTrue(downloads._is_mega_link('https://link.desustream.com/?id=1'))
+            self.assertTrue(downloads._is_mega_link('https://link.desustream.com/?id=1'))
+            self.assertEqual(len(calls), 1)  # kedua -> FAIL sebelum fix
+        finally:
+            downloads.resolve_url = orig
+            downloads._REDIRECT_VERDICT.clear()
+            downloads.resolve_url = orig
+
+
 class JobsPruneTest(unittest.TestCase):
     def test_jobs_pruned_to_recent(self):
         from vartanime import server

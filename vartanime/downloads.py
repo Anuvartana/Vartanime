@@ -1,6 +1,7 @@
 # Mega / PixelDrain download helpers shared by the HTTP API server.
 import os
 import shutil
+import time as _time
 import time
 
 from .ext import megaNZ, pdrain
@@ -12,6 +13,29 @@ from .ui import print_error, print_warning, progress
 _COMPATIBLE = {'pdrain', 'pixeldrain', 'mega', 'gdrive', 'desustream', 'blogger', 'yourupload', 'filedon', 'berkasdrive'}
 
 
+# Cache verdict redirect desustream (url -> (ts, bool)). Map+FIFO eviction,
+# TTL pendek — pola _mega_alive di server.py. Kegagalan jaringan TIDAK
+# di-cache (unknown -> False, coba lagi kapan-kapan).
+_REDIRECT_VERDICT = {}
+_REDIRECT_TTL = 600
+_REDIRECT_MAX = 256
+
+
+def _redirect_is_mega(url):
+  hit = _REDIRECT_VERDICT.get(url)
+  if hit and _time.monotonic() - hit[0] < _REDIRECT_TTL:
+    return hit[1]
+  try:
+    cur = resolve_url(url, timeout=15)
+    verdict = 'mega.nz' in cur or 'mega.co.nz' in cur
+  except Exception:
+    return False
+  if len(_REDIRECT_VERDICT) >= _REDIRECT_MAX:
+    _REDIRECT_VERDICT.pop(next(iter(_REDIRECT_VERDICT)), None)
+  _REDIRECT_VERDICT[url] = (_time.monotonic(), verdict)
+  return verdict
+
+
 def _is_mega_link(url, name=''):
   # Otakudesu links arrive via the desustream resolver (?id=... → 302). That
   # resolver serves BOTH mega.nz and pixeldrain targets, so "desustream" alone
@@ -21,21 +45,13 @@ def _is_mega_link(url, name=''):
     return True
   if 'desustream' not in s:
     return False
-  try:
-    cur = resolve_url(url, timeout=15)
-    return 'mega.nz' in cur or 'mega.co.nz' in cur
-  except Exception:
-    return False
+  return _redirect_is_mega(url)
 
 
 # Last-resort check (mirror server._play): provider links labeled pdrain/gdrive
 # sometimes 302 to Mega — detect the real redirect target before giving up.
 def _redirects_to_mega(url):
-  try:
-    cur = resolve_url(url, timeout=15)
-    return 'mega.nz' in cur or 'mega.co.nz' in cur
-  except Exception:
-    return False
+  return _redirect_is_mega(url)
 
 
 def _safe_name(title):
