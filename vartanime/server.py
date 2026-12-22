@@ -23,7 +23,7 @@ from . import history as _history
 from . import plugins
 from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
 from .ext import berkasdrive, blogger, filedon, gdrive, megaNZ, pdrain, yourupload
-from .ext.megaNZ import _mega_fid
+from .ext.megaNZ import _is_faststart, _mega_fid, _moov_complete
 from .plugins._base import HEADERS, http_stream, resolve_url
 
 _DL_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
@@ -35,6 +35,15 @@ _PLAY_CACHE = os.path.join(os.path.expanduser("~"), ".vartanime", "play")
 _mega_streams = {}
 _mega_stream_seq = [0]
 _mega_stream_lock = threading.Lock()
+# Buffer threshold buat /api/play Mega: stream baru dikasih ke player setelah
+# buffer ini penuh (biar playable). Frontend poll /api/mega-progress/<sid>
+# buat nunjukin persen buffering-nya — persen dihitung dari target ini
+# (buffer_target), BUKAN dari file_size (file 250MB bakal diam di 1-3%).
+_MEGA_READY_BYTES = 8 * 1024 * 1024
+_MEGA_READY_TIMEOUT = 120  # detik nunggu buffer pertama sebelum timeout
+# Probe faststart buat /api/play-cache: baca segini di depan file buat cek
+# moov ada di depan (streamable) atau di belakang (harus full download).
+_PLAY_PROBE_BYTES = 1024 * 1024
 # ui/ (React web Vite) REMOVED — desktop GUI now uses the RN web build from `app/`
 # (react-native-web via expo export --platform web). ui/dist replaced by app/dist.
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app", "dist")
@@ -128,48 +137,112 @@ def _dl_worker(jid, server_url, title, label=''):
       j["dest"], j["size"] = dest, size
 
 
+def _probe_faststart(direct_url):
+  # Probe 1MB pertama file buat nentuin streamable: moov di depan + lengkap
+  # = faststart, player bisa mulai dari range stream tanpa download utuh.
+  # Return (faststart: bool, total_size | 0). Gagal probe → (False, 0) =
+  # caller fallback ke full download (aman, bukan error).
+  try:
+    with http_stream(direct_url, timeout=30, headers={**HEADERS, 'Range': f'bytes=0-{_PLAY_PROBE_BYTES - 1}'}) as r:
+      head = r.read(_PLAY_PROBE_BYTES)
+      total = 0
+      cr = r.headers.get('Content-Range') or ''
+      if '/' in cr:
+        try:
+          total = int(cr.rsplit('/', 1)[-1])
+        except ValueError:
+          total = 0
+      if not total:
+        try:
+          total = int(r.headers.get('Content-Length') or 0)
+        except ValueError:
+          total = 0
+    return bool(head and _is_faststart(head) and _moov_complete(head)), total
+  except Exception:
+    return False, 0
+
+
+def _play_direct_url(server_url, label):
+  # Resolve server_url → direct file URL via scraper yang sama kayak _play.
+  # Return None kalo nggak ke-resolve / jalur Mega (Mega nggak punya direct
+  # URL — decrypt stream-nya beda, tetap full-download di play-cache).
+  low = label.lower()
+  url_low = server_url.lower()
+  if 'mega' in low or _is_mega_link(server_url):
+    return None
+  if 'blogger' in low or 'blogger.com/video.g' in url_low:
+    return blogger.scrape(server_url, _quality_of(label))
+  if 'yourupload' in low or 'yourupload.com' in url_low:
+    return yourupload.scrape(server_url)
+  if 'filedon' in low or 'filedon.co' in url_low:
+    return filedon.scrape(server_url)
+  if 'berkasdrive' in low or 'berkasdrive' in url_low or ('/download/' in url_low and 'nimegami' in url_low):
+    return berkasdrive.scrape(server_url)
+  if 'gdrive' in low or 'gdriveplayer' in url_low or 'drive.google.com' in url_low or 'xtwap' in url_low or 'gdplayer' in url_low:
+    return gdrive.scrape(server_url)
+  return pdrain.scrape(server_url)
+
+
 def _play_cache_worker(jid, server_url, label):
-  # Embedded player (JavaFX) needs the full file — mirrors _play routing, but
-  # saves to the play cache (~/.vartanime/play) instead of cluttering Downloads.
-  # If the cache file exists (sha1 url), finish without re-downloading.
+  # Embedded player (JavaFX) dulu butuh FULL file — tapi kalo file-nya
+  # faststart (moov di depan), range stream /api/stream cukup: job langsung
+  # "done" dengan dest = stream URL lokal, tanpa ngunduh 200MB dulu.
+  # Non-faststart → full download ke cache (fallback lama), job-nya bawa
+  # estimasi ukuran (total) + mode biar client bisa.warning sebelum mulai.
+  # Cache hit (sha1) tetap instant dari disk.
   h = hashlib.sha1(server_url.encode()).hexdigest()[:16]
   out = io.StringIO()
   agg = _JobBar(jid)
+  mode = 'download'
   try:
     import glob
     existing = glob.glob(os.path.join(_PLAY_CACHE, h + ".*"))
     if existing:
       dest, size, reason = existing[0], os.path.getsize(existing[0]), None
-    elif 'mega' in label.lower() or _is_mega_link(server_url):
-      dest, size, reason = _download_mega(server_url, h, _PLAY_CACHE, out=out, agg=agg)
-    elif 'gdrive' in label.lower() or 'gdriveplayer' in server_url.lower() or 'drive.google.com' in server_url.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg, scraper=gdrive.scrape)
-    elif 'blogger' in label.lower() or 'blogger' in server_url.lower():
-      q = _quality_of(label)
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg,
-                                            scraper=lambda u: blogger.scrape(u, q))
-    elif 'yourupload' in label.lower() or 'yourupload' in server_url.lower():
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg, scraper=yourupload.scrape)
-    elif 'filedon' in label.lower() or 'filedon' in server_url.lower():
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg, scraper=filedon.scrape)
-    elif 'berkasdrive' in label.lower() or 'berkasdrive' in server_url.lower():
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
-                                            out=out, agg=agg, scraper=berkasdrive.scrape)
+      mode = 'cache'
     else:
-      dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
+      # Faststart? Probe direct URL-nya — streamable = ga usah download utuh.
+      direct = _play_direct_url(server_url, label)
+      fast, total = _probe_faststart(direct) if direct else (False, 0)
+      if fast and direct:
+        dest = '/api/stream?url=' + quote(direct, safe='')
+        size, reason, mode = total, None, 'stream'
+      elif 'mega' in label.lower() or _is_mega_link(server_url):
+        dest, size, reason = _download_mega(server_url, h, _PLAY_CACHE, out=out, agg=agg)
+      elif 'gdrive' in label.lower() or 'gdriveplayer' in server_url.lower() or 'drive.google.com' in server_url.lower() or 'xtwap' in server_url.lower() or 'gdplayer' in server_url.lower():
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg, scraper=gdrive.scrape)
+      elif 'blogger' in label.lower() or 'blogger' in server_url.lower():
+        q = _quality_of(label)
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg,
+                                              scraper=lambda u: blogger.scrape(u, q))
+      elif 'yourupload' in label.lower() or 'yourupload' in server_url.lower():
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg, scraper=yourupload.scrape)
+      elif 'filedon' in label.lower() or 'filedon' in server_url.lower():
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg, scraper=filedon.scrape)
+      elif 'berkasdrive' in label.lower() or 'berkasdrive' in server_url.lower():
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE,
+                                              out=out, agg=agg, scraper=berkasdrive.scrape)
+      else:
+        dest, size, reason = _download_pdrain(server_url, h, _PLAY_CACHE, out=out, agg=agg)
   except Exception as e:
     dest, size, reason = None, 0, str(e)
   with _jobs_lock:
     j = _jobs[jid]
     j["status"] = "failed" if reason else "done"
+    j["mode"] = mode
     if reason:
       j["error"] = reason
     else:
       j["dest"], j["size"] = dest, size
+      if mode == 'download':
+        # Estimasi ukuran buat warning client: total dari probe (0 = nggak
+        # ketahuan, client tampilkan "ukuran tidak diketahui").
+        if 'total' in locals() and total:
+          j["total"] = total
 
 
 
@@ -242,6 +315,18 @@ class _Handler(BaseHTTPRequestHandler):
       except ValueError:
         return self._json(404, {'error': 'bad stream id'})
       return self._serve_mega_stream(sid)
+    if p.path.startswith('/api/mega-progress/'):
+      try:
+        sid = int(p.path.split('/')[-1])
+      except ValueError:
+        return self._json(404, {'error': 'bad stream id'})
+      return self._mega_progress(sid)
+    if p.path.startswith('/api/mega-cancel/'):
+      try:
+        sid = int(p.path.split('/')[-1])
+      except ValueError:
+        return self._json(404, {'error': 'bad stream id'})
+      return self._mega_cancel(sid)
     if p.path == '/api/stream':
       # Range proxy for direct-URL resolvers (pdrain/gdrive): pixeldrain et al
       # block browser fingerprints (403) → the backend fetches (H1) and
@@ -298,7 +383,25 @@ class _Handler(BaseHTTPRequestHandler):
       if path == '/api/info':
         return self._json(200, {'info': _load_plugin(provider).info(q('url'))})
       if path == '/api/episodes':
-        return self._json(200, {'episodes': _load_plugin(provider).episodes(q('url'))})
+        # ?page=N → lazy single-page fetch (oploverz episodes_page) buat
+        # "Muat episode lama"; tanpa page = jendela awal (page1+last) dari
+        # plugin.episodes(). episodes_page() oploverz balik tuple
+        # (eps, total, page) — bongkar di sini biar JSON-nya flat buat FE.
+        # Plugin lain tanpa episodes_page → abaikan page.
+        page = q('page', '')
+        plugin = _load_plugin(provider)
+        eps_fn = getattr(plugin, 'episodes_page', None)
+        if page and eps_fn:
+          try:
+            pg = max(1, min(300, int(page)))
+          except ValueError:
+            return self._json(400, {'error': 'bad page'})
+          out = eps_fn(q('url'), pg)
+          if isinstance(out, tuple):
+            eps, total, fetched = out
+            return self._json(200, {'episodes': eps, 'page': fetched, 'pages_total': total})
+          return self._json(200, {'episodes': out, 'page': pg})
+        return self._json(200, {'episodes': plugin.episodes(q('url'))})
       if path == '/api/downloads':
         dl = _load_plugin(provider).downloads(q('url'))
         options = _filter_live([{'label': name, 'url': url}
@@ -507,12 +610,17 @@ class _Handler(BaseHTTPRequestHandler):
         target = gdrive.scrape(url)
         if target:
           return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-      else:
-        target = pdrain.scrape(url)
-        if target:
-          return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
-      # Last resort: try mega (intermediary may redirect there)
-      return self._play_mega_stream(url)
+      elif not ('mega' in label or 'mega' in url.lower()):
+        # Label non-Mega tapi scrape gagal: JANGAN fallback diam-diam ke Mega
+        # stream (itu download full-file rakus + buffering lama, dan frontend
+        # ga tau harus warning). Kasih error; tryPlay lanjut opsi berikut.
+        # ponytail: intermediary yang 302 ke Mega tanpa label Mega tetap
+        # gagal di sini — itu disengaja, Mega cuma buat opsi berlabel Mega.
+        return self._json(500, {'error': 'Gagal resolve stream.'})
+      target = pdrain.scrape(url)
+      if target:
+        return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
+      return self._json(500, {'error': 'Gagal resolve stream.'})
     except Exception as e:
       return self._err(e)
 
@@ -536,27 +644,60 @@ class _Handler(BaseHTTPRequestHandler):
       path, ready, stop, dl_thread, bytes_counter, file_size = stream
     except Exception as e:
       return self._json(500, {'error': f'Gagal Streaming: {e}'})
-    # Wait until enough data is on disk for browser to start playing.
-    t0 = time.time()
-    while not ready.is_set():
-      try:
-        if os.path.getsize(path) >= 1024 * 1024:  # 1MB minimum
-          break
-      except OSError:
-        pass
-      if time.time() - t0 > 75:
-        stop.set()
-        return self._json(500, {'error': 'Timeout buffering Mega stream.'})
-      time.sleep(0.3)
+    # Register stream + BALIK LANGSUNG (jangan nunggu buffer penuh): request
+    # /api/play yang nunggu = frontend ga bisa poll persen buffering-nya.
+    # Frontend poll /api/mega-progress/<sid> sampe ready, baru buka player.
+    # Thread download jalan di background; cancel via /api/mega-cancel/<sid>
+    # kalo user pindah/gagal (biar ga ngunduh full-file sia-sia).
     with _mega_stream_lock:
       _mega_stream_seq[0] += 1
       sid = _mega_stream_seq[0]
       _mega_streams[sid] = {
         'path': path, 'stop': stop, 'thread': dl_thread,
         'file_size': file_size, 'ts': time.time(),
-        'bytes_counter': bytes_counter,
+        'bytes_counter': bytes_counter, 'ready': ready,
       }
-    return self._json(200, {'stream': f'/api/mega-stream/{sid}'})
+    return self._json(200, {'stream': None, 'sid': sid, 'mega': True,
+                            'pending': True, 'file_size': file_size})
+
+  def _mega_progress(self, sid):
+    # Poll buffering Mega. pct = persen buffer yang DIBUTUHKAN buat play
+    # (downloaded _MEGA_READY_BYTES) — BUKAN persen file penuh: file 250MB
+    # bakal diam di 1-3% terus langsung play, kelihatan freeze. File di
+    # bawah threshold dihitung dari file_size-nya sendiri (file kecil
+    # selesai = 100%). ready = buffer pertama cukup buat player buka
+    # (ready event / threshold / file selesai); done = thread beres
+    # (gagal kalo bytes < file_size pas done).
+    with _mega_stream_lock:
+      info = _mega_streams.get(sid)
+    if info is None:
+      return self._json(404, {'error': 'stream tidak ditemukan'})
+    downloaded = info['bytes_counter'][0]
+    file_size = info['file_size'] or 0
+    done = not info['thread'].is_alive()
+    ready = (info['ready'].is_set() or downloaded >= _MEGA_READY_BYTES
+             or (file_size and downloaded >= file_size))
+    err = 'Download Mega terputus.' if done and file_size and downloaded < file_size else None
+    target = min(_MEGA_READY_BYTES, file_size) if file_size else _MEGA_READY_BYTES
+    pct = min(100, round(downloaded * 100 / target)) if target else 0
+    return self._json(200, {'sid': sid, 'downloaded': downloaded, 'file_size': file_size,
+                            'buffer_target': target,
+                            'pct': pct, 'ready': ready, 'done': done, 'error': err})
+
+  def _mega_cancel(self, sid):
+    # Berhentiin thread download + bersihin temp file + buang entry. Dipanggil
+    # frontend pas user pindah opsi/episode atau buffering gagal — tanpa ini
+    # thread tetap ngunduh full-file (sumber 100MB di belakang layar).
+    with _mega_stream_lock:
+      info = _mega_streams.pop(sid, None)
+    if info is None:
+      return self._json(404, {'error': 'stream tidak ditemukan'})
+    info['stop'].set()
+    try:
+      os.remove(info['path'])
+    except OSError:
+      pass
+    return self._json(200, {'ok': True})
 
   def _proxy_stream(self, url):
     # Range proxy: byte-exact forward from upstream (already passed the SSRF
@@ -664,6 +805,7 @@ class _Handler(BaseHTTPRequestHandler):
     self.send_header('Accept-Ranges', 'bytes')
     self.send_header('Access-Control-Allow-Origin', '*')
     self.end_headers()
+    disconnected = False
     try:
       with open(path, 'rb') as f:
         f.seek(start)
@@ -680,9 +822,21 @@ class _Handler(BaseHTTPRequestHandler):
     except FileNotFoundError:
       return
     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-      pass
-    if done:
+      disconnected = True
+    # Cleanup CUMA pas client beneran pergi (disconnect): stop download +
+    # bersihin temp file + buang entry. Loop selesai normal TIDAK di-cleanup
+    # — browser masih bisa Range-request lagi (seek) ke sid yang sama, dan
+    # thread download-nya yang ngisi file itu. Tanpa cleanup disconnect,
+    # thread tetap ngunduh full-file (sumber 100MB di belakang layar) + temp
+    # file numpuk di %LOCALAPPDATA%\Temp selamanya.
+    if disconnected:
       stop.set()
+      with _mega_stream_lock:
+        _mega_streams.pop(sid, None)
+      try:
+        os.remove(path)
+      except OSError:
+        pass
 
   def _play_cache(self, body):
     # Embedded player (Kotlin/JavaFX): download the full file to the play cache

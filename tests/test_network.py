@@ -1,0 +1,60 @@
+import unittest
+
+from vartanime.plugins import oploverz
+from vartanime.ext.megaNZ import _is_faststart, _moov_complete
+
+
+class OploverzLazyTest(unittest.TestCase):
+    def test_episodes_page_returns_tuple_and_sorts(self):
+        def fake_api(path):
+            return {'data': [{'episodeNumber': '3'}, {'episodeNumber': '1'}],
+                    'meta': {'lastPage': 5}}
+        orig = oploverz._api
+        oploverz._api = fake_api
+        try:
+            eps, total, page = oploverz.episodes_page('https://oploverz.xin/series/one-piece', 2)
+        finally:
+            oploverz._api = orig
+        self.assertEqual([e['title'] for e in eps], ['Episode 1', 'Episode 3'])
+        self.assertEqual(total, 5)
+        self.assertEqual(page, 2)
+
+    def test_episodes_lazy_window_only_first_and_last(self):
+        calls = []
+        def fake_api(path):
+            calls.append(path)
+            if 'page=1' in path:
+                return {'data': [{'episodeNumber': '1100'}], 'meta': {'lastPage': 3}}
+            return {'data': [{'episodeNumber': '1'}], 'meta': {'lastPage': 3}}
+        orig = oploverz._api
+        oploverz._api = fake_api
+        try:
+            eps = oploverz.episodes('https://oploverz.xin/series/one-piece')
+        finally:
+            oploverz._api = orig
+        # Cuma page 1 + page terakhir (3) — BUKAN walk semua halaman.
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(any('page=1' in c for c in calls))
+        self.assertTrue(any('page=3' in c for c in calls))
+        self.assertEqual([e['title'] for e in eps], ['Episode 1', 'Episode 1100'])
+
+
+class FaststartProbeTest(unittest.TestCase):
+    def _head(self, moov_first=True):
+        # Minimal MP4-ish head: ftyp + moov/mdat. _is_faststart/_moov_complete
+        # cuma cari byte pattern + box size, bukan parse penuh.
+        moov_body = b'moov' + b'\x00' * 4
+        moov_box = (len(moov_body) + 4).to_bytes(4, 'big') + moov_body
+        mdat_body = b'mdat' + b'\x00' * 4
+        mdat_box = (len(mdat_body) + 4).to_bytes(4, 'big') + mdat_body
+        ftyp = (8).to_bytes(4, 'big') + b'ftyp'
+        return ftyp + (moov_box + mdat_box if moov_first else mdat_box + moov_box)
+
+    def test_faststart_head_detected(self):
+        head = self._head(True)
+        self.assertTrue(_is_faststart(head))
+        self.assertTrue(_moov_complete(head))
+
+    def test_non_faststart_head_rejected(self):
+        head = self._head(False)
+        self.assertFalse(_is_faststart(head))

@@ -174,42 +174,68 @@ def info(url):
   }
 
 
+def _eps_from_payload(payload, slug):
+  # One /api/series/<slug>/episodes page → [{title,url}] (dedupe by number
+  # is the caller's job when merging pages). API pages arrive newest-first.
+  out = []
+  for ep in payload.get('data') or []:
+    num = str(ep.get('episodeNumber') or '').strip()
+    if not num:
+      continue
+    out.append({'title': f'Episode {num}',
+                'url': _series_url(slug) + f'/episode/{num}'})
+  return out
+
+
+def _num_sort(eps):
+  def _n(e):
+    mm = re.search(r'\d+', e['title'])
+    return int(mm.group(0)) if mm else 0
+  return sorted(eps, key=_n)
+
+
+def episodes_page(url, page):
+  # Same window as episodes(): fetch API page `page` only. server.py calls
+  # this with ?page= for the lazy "load older episodes" walk (see episodes()).
+  # Returns (eps, total_pages, fetched_page) — frontend butuh total+page buat
+  # state epPagesLoaded/epPagesTotal, bukan cuma daftar episode mentah.
+  slug = url.rstrip('/').split('/')[-1]
+  payload = _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page={page}')
+  total = int((payload.get('meta') or {}).get('lastPage') or page)
+  return _num_sort(_eps_from_payload(payload, slug)), total, page
+
+
 @safe([])
 @cached(ttl=300)
 def episodes(url):
   # The SSR detail page only renders the newest 50 episodes (+ ep 1) — the
   # full list lives behind the API: /api/series/<slug>/episodes?page=N
   # (10/page, meta.lastPage; newest-first). per_page is IGNORED by the API
-  # (verified live: always 10/page) → fetch page 1 for lastPage, then the
-  # rest in parallel (8 workers): One Piece = 118 pages serial ≈ 37s,
-  # parallel ≈ 5s. Movies have no episodes — downloads() on the movie URL
-  # itself carries the mirrors.
+  # (verified live: always 10/page). Lazy window (no 4): fetch page 1
+  # (newest 10) + the LAST page (oldest) only — opening a series costs 2
+  # requests instead of the whole walk (One Piece: 118 pages ≈ 5s + dozens
+  # of fetches). The middle pages load on demand via episodes_page() (the
+  # UI's "Muat episode lama" button / scroll). Movies have no episodes —
+  # downloads() on the movie URL itself carries the mirrors.
   slug = url.rstrip('/').split('/')[-1]
   eps, seen = [], set()
   try:
     first = _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page=1')
     last = int((first.get('meta') or {}).get('lastPage') or 1)
-    import concurrent.futures
-    def _page(p):
-      return first if p == 1 else _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page={p}')
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-      pages = list(ex.map(_page, range(1, min(last, 300) + 1)))
-    for payload in pages:
-      for ep in payload.get('data') or []:
-        num = str(ep.get('episodeNumber') or '').strip()
-        if not num or num in seen:
+    payloads = [first]
+    if last > 1:
+      payloads.append(_api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page={last}'))
+    for payload in payloads:
+      for e in _eps_from_payload(payload, slug):
+        num = e['title'].split()[-1]
+        if num in seen:
           continue
         seen.add(num)
-        eps.append({'title': f'Episode {num}',
-                    'url': _series_url(slug) + f'/episode/{num}'})
+        eps.append(e)
   except Exception:
     pass
   if len(eps) >= 2:
-    def _num2(e):
-      mm = re.search(r'\d+', e['title'])
-      return int(mm.group(0)) if mm else 0
-    eps.sort(key=_num2)
-    return eps
+    return _num_sort(eps)
   # Fallback: SSR anchors (newest 50 + ep 1 on long series).
   soup = fetch_soup(url)
   out, seen2 = [], set()
@@ -222,11 +248,7 @@ def episodes(url):
     label = m.group(0).strip() if m else a.get_text(' ', strip=True)
     out.append({'title': label or 'Episode', 'url': urllib.parse.urljoin(url, href)})
 
-  def _num(e):
-    mm = re.search(r'\d+', e['title'])
-    return int(mm.group(0)) if mm else 0
-  out.sort(key=_num)
-  return out
+  return _num_sort(out)
 
 
 # Hosts whose episode-page links are real file mirrors. Only FileDon (embed

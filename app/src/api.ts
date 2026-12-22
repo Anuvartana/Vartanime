@@ -86,15 +86,42 @@ export const saveLastRes = (label: string) => {
   if (m) storage.set(LAST_RES_KEY, m.toLowerCase())
 }
 
+// Mega = prioritas TERAKHIR di semua jalur auto-play: stream-nya download
+// file utuh di background (200MB+ buat satu episode) dan sering lambat.
+// Deteksi dari label ("[720p] Mega 1") atau URL mega.nz — sama kayak
+// routing server._play. Opsi yang ke-redirect ke Mega diam-diam (label
+// pdrain/gdrive) nggak ketangkep di sini; itu dicegah di backend (_play
+// nggak lagi fallback ke Mega tanpa label Mega).
+export const isMegaOpt = (o: DownloadOpt) =>
+  /mega/i.test(o.label) || /mega\.(nz|co\.nz)/i.test(o.url)
+
 // Urutan try buat auto-play: resolusi terakhir dulu (semua server di grup
 // itu, urutan mergedDownloads), baru resolusi lain tertinggi → terendah.
-// MKV dibuang (browser ga bisa decode) — sama kayak modal lama/loadResOpts.
+// Mega SELALU paling belakang di tiap grup (lastRes maupun rest) — cuma
+// dicoba kalo semua server non-Mega gagal. MKV dibuang (browser ga bisa
+// decode) — sama kayak modal lama/loadResOpts.
 export function playOrder(opts: DownloadOpt[], lastRes: string | null): DownloadOpt[] {
   const live = opts.filter(o => !/mkv/i.test(o.label))
   const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
+  const megaLast = (arr: DownloadOpt[]) =>
+    [...arr.filter(o => !isMegaOpt(o)), ...arr.filter(isMegaOpt)]
   const pref = lastRes ? live.filter(o => keyOf(o.label) === lastRes) : []
   const rest = live.filter(o => !pref.includes(o))
-  return [...pref, ...rest]
+  return [...megaLast(pref), ...megaLast(rest)]
+}
+
+// Urutan kandidat buat ganti resolusi di tengah nonton: grup resolusi yang
+// ditap dulu (Mega tetap terakhir di grupnya), lalu resolusi lain — Mega
+// dari resolusi lain cuma masuk kalo grup yang ditap nggak punya non-Mega
+// sama sekali (fallback terakhir, bukan cuma urutan belakang).
+export function resChangeOrder(opts: DownloadOpt[], tappedLabel: string): DownloadOpt[] {
+  const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
+  const group = opts.filter(o => keyOf(o.label) === keyOf(tappedLabel))
+  const rest = opts.filter(o => keyOf(o.label) !== keyOf(tappedLabel))
+  const megaLast = (arr: DownloadOpt[]) =>
+    [...arr.filter(o => !isMegaOpt(o)), ...arr.filter(isMegaOpt)]
+  const groupHasNonMega = group.some(o => !isMegaOpt(o))
+  return [...megaLast(group), ...(groupHasNonMega ? rest.filter(o => !isMegaOpt(o)) : rest)]
 }
 
 // Gabung opsi dari semua provider: dedupe URL, urut kualitas tertinggi dulu
@@ -150,8 +177,26 @@ export interface Job {
 }
 
 export interface PlayResp {
-  stream?: string
+  stream?: string | null
   error?: string
+  // Jalur Mega: stream TAK langsung — sid buat poll progress buffering-nya.
+  sid?: number
+  mega?: boolean
+  pending?: boolean
+  file_size?: number
+}
+
+export interface MegaProgress {
+  sid: number
+  downloaded: number
+  file_size: number
+  // Target buffer buat play (8MB / file_size kalo file kecil). pct dihitung
+  // dari sini, BUKAN dari file_size — file 250MB bakal diam di 1-3%.
+  buffer_target?: number
+  pct: number
+  ready: boolean
+  done: boolean
+  error?: string | null
 }
 
 export interface SourcesResp {
@@ -271,9 +316,12 @@ export const api = {
   resolve: (id: string, title: string, withCandidates = false) =>
     post<SourcesResp>('/api/resolve', { id, title, with_candidates: withCandidates }),
   info: (u: string, p: string) => get<{ info: AnimeInfo }>(`/api/info?url=${encodeURIComponent(u)}&provider=${p}`),
-  episodes: (u: string, p: string) => get<{ episodes: Ep[] }>(`/api/episodes?url=${encodeURIComponent(u)}&provider=${p}`),
+  episodes: (u: string, p: string, page?: number) => get<{ episodes: Ep[]; page?: number; pages_total?: number }>(`/api/episodes?url=${encodeURIComponent(u)}&provider=${p}${page ? '&page=' + page : ''}`),
   downloads: (u: string, p: string) => get<{ options: DownloadOpt[] }>(`/api/downloads?url=${encodeURIComponent(u)}&provider=${p}`),
   play: (u: string, l: string) => post<PlayResp>('/api/play', { server_url: u, label: l }),
+  // Buffering Mega: poll persennya sampe ready (atau timeout/abort).
+  megaProgress: (sid: number) => get<MegaProgress>(`/api/mega-progress/${sid}`),
+  megaCancel: (sid: number) => get<{ ok: boolean }>(`/api/mega-cancel/${sid}`).catch(() => ({ ok: false })),
   download: (u: string, t: string, l?: string) => post<unknown>('/api/download', { server_url: u, title: t, label: l ?? '' }),
   jobs: () => get<{ jobs: Job[] }>('/api/jobs'),
   // Watch history (SQLite di backend)

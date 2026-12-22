@@ -17,7 +17,7 @@ import Svg, { Defs, LinearGradient as SvgGrad, Stop, Text as SvgText } from 'rea
 import { useFonts, Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold } from '@expo-google-fonts/outfit'
 import { Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold } from '@expo-google-fonts/rubik'
 
-import { api, mergedDownloads, playOrder, readLastRes, resolveBase, saveLastRes } from './src/api'
+import { api, epNumOf, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -74,6 +74,12 @@ interface AnimeState {
   // Semua provider hasil resolve + daftar episodenya sendiri. "anchor" =
   // provider pemenang (yang episodenya ditampilin) selalu di depan.
   sources?: SourceEps[]
+  // Lazy episode walk (oploverz): episodes() cuma ambil halaman pertama +
+  // terakhir; halaman tengah dimuat on-demand via /api/episodes?page=N.
+  // Loaded pages (1-indexed API pages) + total halaman. Undefined = provider
+  // non-lazy (list-nya udah lengkap).
+  epPagesLoaded?: number[]
+  epPagesTotal?: number
 }
 
 // Konteks episode aktif buat history tracking (dikirim player -> backend).
@@ -157,6 +163,15 @@ function AppInner() {
   const [curRes, setCurRes] = useState<string | null>(null)
   const [resBusy, setResBusy] = useState(false)
   const [resErr, setResErr] = useState<string | null>(null)
+  // Stream yang lagi diputar/dicoba dari Mega? Di-set di tryPlay/changeRes.
+  // Mega lambat + download full-file di background → player nampilin
+  // pemberitahuan + persen buffering-nya (megaPct dari poll
+  // /api/mega-progress/<sid>) sebelum stream dibuka.
+  const [megaActive, setMegaActive] = useState(false)
+  const [megaPct, setMegaPct] = useState<number | null>(null)
+  const [epLoadingMore, setEpLoadingMore] = useState(false)
+  const megaSidRef = useRef<number | null>(null) // sid Mega aktif (cancel pas pindah/gagal)
+  const megaAbortRef = useRef(false) // flag abort poll loop Mega
   const [seekTo, setSeekTo] = useState<{ sec: number; playing: boolean; nonce: number } | null>(null)
   // Resolusi terakhir yang berhasil diputar — urutan try auto-play. Ref biar
   // playEp/changeRes selalu baca nilai terbaru tanpa re-render; state cuma
@@ -330,6 +345,7 @@ function AppInner() {
         setAnime({ item, provider: prov, url, info: info.info, episodes: eps.episodes })
         setView('anime'); setResults(null); setCands(null)
         scrollTop()
+        patchLazyPages(prov, url)
       })
       // reraise so pickAnime can fall back to the next provider
       .catch(err => { setError(err.message); throw err })
@@ -337,25 +353,33 @@ function AppInner() {
   }
 
   // Cek satu provider tanpa efek samping (pemenang baru di-set setelah race):
-  // info + episodes paralel; probe downloads episode pertama dimulai begitu
-  // episodes balik (nggak nunggu info) — biar halaman hidup yang sumbernya
-  // mati nggak dianggap menang, tanpa nambah leg serial penuh. episodes
-  // tetap dibalikin walau probe downloads-nya kosong — dipakai buat
-  // `sources`, biar provider itu tetap ikut di-scrape pas episode dipilih
-  // (bukan cuma yang menang probe).
+  // info + episodes paralel doang — TIDAK ada probe downloads lagi (dulu
+  // probeOpen scrape downloads episode 1 buat SEMUA provider cuma buat
+  // nentuin "alive", itu yang bikin buka anime rakus network). Pemenang =
+  // episodes non-empty; downloads beneran baru di-scrape pas episode dipilih
+  // (mergedDownloads). episodes tetap dibalikin buat `sources`, biar
+  // provider itu ikut di-scrape pas episode dipilih (bukan cuma pemenang).
   const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> & { alive: boolean } | null> => {
     try {
-      const infoP = api.info(url, prov)
-      const epsP = api.episodes(url, prov)
-      const dlP = epsP.then(eps => {
-        const ep = (eps.episodes || [])[0]
-        return ep ? api.downloads(ep.url, prov).catch(() => ({ options: [] as DownloadOpt[] })) : { options: [] as DownloadOpt[] }
-      }).catch(() => ({ options: [] as DownloadOpt[] }))
-      const [info, eps, res] = await Promise.all([infoP, epsP, dlP])
+      const [info, eps] = await Promise.all([api.info(url, prov), api.episodes(url, prov)])
       const list = eps.episodes || []
       if (!list[0]) return null
-      return { provider: prov, url, info: info.info, episodes: list, alive: !!res.options?.length }
+      return { provider: prov, url, info: info.info, episodes: list, alive: true }
     } catch { return null }  // provider mati -> bukan pemenang
+  }
+
+  // Lazy oploverz: episodes() awal cuma halaman 1 + terakhir. State
+  // paginasi (total halaman) diambil dari probe page=1 — dipanggil setelah
+  // detail kebuka biar tombol "Muat episode lama" tau totalnya. Nunggu
+  // probeOpen nggak perlu; ini fire-and-forget patch state.
+  const patchLazyPages = (prov: string, url: string) => {
+    if (prov !== 'oploverz') return
+    api.episodes(url, prov, 1).then(r => {
+      if (!r.pages_total) return
+      setAnime(prev => prev && prev.url === url && prev.provider === prov
+        ? { ...prev, epPagesLoaded: [...new Set([1, r.pages_total!])], epPagesTotal: r.pages_total }
+        : prev)
+    }).catch(() => {})
   }
 
   const openAnime = (item: Item, w: Omit<AnimeState, 'item'>) => {
@@ -363,6 +387,66 @@ function AppInner() {
     setAnime({ item, ...w })
     setView('anime'); setResults(null); setCands(null)
     scrollTop()
+  }
+
+  // Lazy episode walk (oploverz): episodes() awal cuma halaman 1 + terakhir.
+  // Tombol "Muat episode lama" jalan dari halaman tengah yang belum ke-load:
+  // pages 2..total-1 yang belum ada di epPagesLoaded, fetch SATU halaman per
+  // klik (10 eps) biar ga balik lagi ke walk 118 halaman di muka. Merge:
+  // dedupe by URL, urut ulang pakai epNumOf (null = taro akhir stabil).
+  const loadMoreEpisodes = async () => {
+    const st = anime
+    if (!st || epLoadingMore) return
+    const total = st.epPagesTotal
+    if (!total) return
+    const loaded = new Set(st.epPagesLoaded || [])
+    let next: number | undefined
+    for (let p = 2; p < total; p++) { if (!loaded.has(p)) { next = p; break } }
+    if (next == null) return
+    setEpLoadingMore(true)
+    try {
+      const r = await api.episodes(st.url, st.provider, next)
+      const fresh = r.episodes || []
+      if (!fresh.length) return
+      setAnime(prev => {
+        if (!prev || prev.url !== st.url || prev.provider !== st.provider) return prev
+        const seen = new Set(prev.episodes.map(e => e.url))
+        const merged = [...prev.episodes]
+        for (const e of fresh) if (!seen.has(e.url)) { seen.add(e.url); merged.push(e) }
+        merged.sort((a, b) => {
+          const na = epNumOf(a.title); const nb = epNumOf(b.title)
+          if (na == null && nb == null) return 0
+          if (na == null) return 1
+          if (nb == null) return -1
+          return na - nb
+        })
+        const pages = new Set(prev.epPagesLoaded || [])
+        pages.add(r.page ?? next)
+        return { ...prev, episodes: merged, epPagesLoaded: [...pages].sort((a, b) => a - b),
+                 epPagesTotal: r.pages_total ?? prev.epPagesTotal }
+      })
+      // Anchor di sources ikut diperbarui biar playEp matchEp nemu episode baru.
+      setAnime(prev => {
+        if (!prev || prev.url !== st.url || prev.provider !== st.provider) return prev
+        if (!prev.sources?.length) return prev
+        const seen = new Set(prev.episodes.map(e => e.url))
+        const sources = prev.sources.map(s => {
+          if (s.prov !== prev.provider || s.url !== prev.url) return s
+          const extra = fresh.filter(e => !s.eps.some(x => x.url === e.url))
+          const merged = [...s.eps, ...extra]
+          merged.sort((a, b) => {
+            const na = epNumOf(a.title); const nb = epNumOf(b.title)
+            if (na == null && nb == null) return 0
+            if (na == null) return 1
+            if (nb == null) return -1
+            return na - nb
+          })
+          return { ...s, eps: merged }
+        })
+        return { ...prev, sources }
+      })
+    } catch { /* gagal muat → tombol tetep ada, coba lagi */ }
+    finally { setEpLoadingMore(false) }
   }
 
   // Background enrich: jalur yang cuma kenal 1 provider (Rilis Terbaru /
@@ -436,6 +520,7 @@ function AppInner() {
         if (w?.alive) {
           const { alive: _alive, ...rest } = w
           openAnime(item, rest)
+          patchLazyPages(rest.provider, rest.url)
           enrichSources(rest, item.title)  // plugin lain nyusul di background
           return
         }
@@ -448,8 +533,9 @@ function AppInner() {
       // jawab, provider lain yang sudah selesai nggak dipakai — tunggu primary
       // sampai PRIMARY_GRACE_MS. Lewat itu baru ambil hasil tercepat lainnya.
       // Hasil probe yang kalah TIDAK dibuang: episodes-nya disimpan sebagai
-      // sources (walau probe downloads-nya kosong), biar pas episode dipilih
-      // semua plugin ikut di-scrape downloads-nya (bukan cuma yang menang).
+      // sources, biar pas episode dipilih semua plugin ikut di-scrape
+      // downloads-nya (bukan cuma yang menang). Pemenang = episodes
+      // non-empty (probeOpen nggak lagi probe downloads).
       const runs = targets.map(t => ({ t, p: probeOpen(t.prov, t.url) }))
       const primary = runs.find(r => r.t.prov === PRIMARY_PROVIDER) ?? runs[0]
       const rest = runs.filter(r => r !== primary)
@@ -506,6 +592,7 @@ function AppInner() {
           if (full) setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider && !prev.sources?.length ? { ...prev, sources: full } : prev)
         }).catch(() => {}).finally(() => { if (enrichPromiseRef.current === enrichFromProbes) enrichPromiseRef.current = null })
         openAnime(item, winRest)
+        patchLazyPages(winRest.provider, winRest.url)
         return
       }
       // Sumber hasil resolve semuanya tanpa server aktif: minta daftar kandidat
@@ -550,6 +637,7 @@ function AppInner() {
       const { alive: _alive, ...rest } = w
       const newAnime: AnimeState = { item, ...rest }
       openAnime(item, rest)
+      patchLazyPages(rest.provider, rest.url)
       enrichSources(rest, it.title)  // plugin lain nyusul di background
       if (it.ep_index >= 0 && it.ep_index < w.episodes.length) {
         // Langsung playEpFor pakai state baru — JANGAN setTimeout nunggu
@@ -608,7 +696,11 @@ function AppInner() {
     const ep = st.episodes[idx]
     setCurrentEpIdx(idx)
     setProgressCtx(mkProgressCtxFor(st, idx))
-    setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null); setCurRes(null)
+    setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null); setCurRes(null); setMegaActive(false); setMegaPct(null)
+    // Pindah episode: abort poll Mega lama + cancel thread download-nya biar
+    // ga ngunduh full-file sia-sia di background.
+    megaAbortRef.current = true
+    if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
       // Opsi 1 (progressive play): play pertama dari yang udah ada di
@@ -619,17 +711,51 @@ function AppInner() {
       // provider + coba lagi. Worst case fase 2 cuma kejadian pas
       // anchor emang mati — nunggu sebentar lebih baik daripada error.
       const anchor: SourceEps = { prov: st.provider, url: st.url, eps: st.episodes }
+      // Poll buffering Mega: /api/play Mega balik pending+sid; poll persennya
+      // sampe ready. Timeout 120s (sama kayak backend) → cancel + throw
+      // biar tryPlay lanjut opsi berikut. Abort flag buat pindah episode.
+      const waitMega = async (sid: number): Promise<string> => {
+        megaSidRef.current = sid
+        megaAbortRef.current = false
+        const t0 = Date.now()
+        while (Date.now() - t0 < 120000) {
+          if (megaAbortRef.current) throw new Error('dibatalkan')
+          try {
+            const p = await api.megaProgress(sid)
+            setMegaPct(typeof p.pct === 'number' ? Math.min(100, Math.max(0, p.pct)) : null)
+            if (p.ready) return `/api/mega-stream/${sid}`
+            if (p.done) throw new Error(p.error || 'buffering Mega gagal')
+          } catch (e) {
+            if (megaAbortRef.current) throw new Error('dibatalkan')
+            // Poll gagal sesaat (backend sibuk) — coba lagi sampe timeout.
+            if (Date.now() - t0 >= 120000) throw e
+          }
+          await new Promise(r => setTimeout(r, 500))
+        }
+        throw new Error('Timeout buffering Mega stream.')
+      }
       const tryPlay = async (opts: DownloadOpt[]): Promise<boolean> => {
         for (const opt of playOrder(opts, lastResRef.current)) {
+          // Warning jalan duluan pas Mega lagi dicoba (bukan nunggu menang)
+          // — spinner "Menghubungi Mega (lama)…" biar user ga mikir hang.
+          setMegaActive(isMegaOpt(opt))
+          if (!isMegaOpt(opt)) setMegaPct(null)
           try {
             const r = await api.play(opt.url, opt.label)
-            if (r.stream) {
+            // Mega pending: stream belum siap — poll persennya dulu.
+            const streamUrl = r.pending && r.sid != null ? await waitMega(r.sid) : r.stream
+            if (streamUrl) {
               noteResUsed(opt.label)
               setCurRes(opt.label)
-              setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
+              setMegaActive(isMegaOpt(opt))
+              setStream(streamUrl.startsWith('http') ? streamUrl : (await resolveBase()) + streamUrl)
               return true
             }
-          } catch { /* coba option berikut */ }
+          } catch {
+            // Gagal/abort: cancel thread Mega-nya kalo sempat kebuka sid.
+            if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
+            /* coba option berikut */
+          }
         }
         return false
       }
@@ -679,27 +805,52 @@ function AppInner() {
   }
   const changeRes = async (opt: DownloadOpt) => {
     if (resBusy || !stream) return
-    setResBusy(true); setResErr(null)
+    setResBusy(true); setResErr(null); setMegaPct(null)
     try {
-      // Coba SEMUA server di resolusi yang sama (urutan mergedDownloads) —
-      // server pertama per chip bisa aja mati total buat episode ini
-      // (probe live: nimegami BerkasDrive/FileDon/Pdrain 500 semua, Blogger
-      // sehat), jadi satu kegagalan ≠ resolusi ini gagal. Pola sama kayak
-      // playEp yang nyoba tiap opsi sampe satu yang stream.
+      // Coba SEMUA server di resolusi yang sama (urutan resChangeOrder:
+      // Mega di grup yang ditap tetap paling akhir; Mega resolusi lain cuma
+      // fallback kalo grup ditap nggak punya non-Mega) — server pertama per
+      // chip bisa aja mati total buat episode ini (probe live: nimegami
+      // BerkasDrive/FileDon/Pdrain 500 semua, Blogger sehat), jadi satu
+      // kegagalan ≠ resolusi ini gagal. Pola sama kayak playEp yang nyoba
+      // tiap opsi sampe satu yang stream.
       // Kalo grup yang di-tap abis semua (mis. School Days 480p/360p cuma
       // punya satu server BerkasDrive yang mati), JANGAN langsung error —
       // lanjut nyoba resolusi lain (highest-first, urutan resOpts) sampe
       // satu yang stream. Error cuma kalo SEMUA opsi episode ini gagal.
-      const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
-      const group = (resOpts || []).filter(o => keyOf(o.label) === keyOf(opt.label))
-      if (!group.length) group.push(opt)
-      const rest = (resOpts || []).filter(o => keyOf(o.label) !== keyOf(opt.label))
+      const candidates = resOpts?.length ? resChangeOrder(resOpts, opt.label) : [opt]
       let lastErr = 'Gagal ganti resolusi.'
-      for (const c of [...group, ...rest]) {
+      for (const c of candidates) {
         try {
+          setMegaActive(isMegaOpt(c))
+          if (!isMegaOpt(c)) setMegaPct(null)
           const r = await api.play(c.url, c.label)
-          if (!r.stream) { lastErr = r.error || lastErr; continue }
-          const next = r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream
+          // Mega pending: poll persen buffering-nya, stream LAMA tetap jalan
+          // sampe buffer baru ready — baru swap (jangan matiin video lama
+          // buat nunggu Mega yang bisa 100MB).
+          let streamUrl: string | null | undefined = r.stream
+          if (r.pending && r.sid != null) {
+            megaSidRef.current = r.sid
+            megaAbortRef.current = false
+            const t0 = Date.now()
+            streamUrl = null
+            while (Date.now() - t0 < 120000) {
+              if (megaAbortRef.current) throw new Error('dibatalkan')
+              try {
+                const p = await api.megaProgress(r.sid)
+                setMegaPct(typeof p.pct === 'number' ? Math.min(100, Math.max(0, p.pct)) : null)
+                if (p.ready) { streamUrl = `/api/mega-stream/${r.sid}`; break }
+                if (p.done) throw new Error(p.error || 'buffering Mega gagal')
+              } catch (e) {
+                if (megaAbortRef.current) throw e
+                if (Date.now() - t0 >= 120000) throw e
+              }
+              await new Promise(res => setTimeout(res, 500))
+            }
+            if (!streamUrl) throw new Error('Timeout buffering Mega stream.')
+          }
+          if (!streamUrl) { lastErr = r.error || lastErr; continue }
+          const next = streamUrl.startsWith('http') ? streamUrl : (await resolveBase()) + streamUrl
           if (next === stream) return // resolusi yang sama persis — ga perlu swap
           noteResUsed(c.label)
           // Stream baru udah aman di tangan → baru sekarang baca posisi live.
@@ -707,10 +858,14 @@ function AppInner() {
           const sec = p ? p.currentTime : 0
           const playing = p ? p.playing : true
           setCurRes(c.label)
+          setMegaActive(isMegaOpt(c))
           setSeekTo({ sec, playing, nonce: Date.now() })
           setStream(next)
           return
-        } catch (e) { lastErr = eMsg(e) }
+        } catch (e) {
+          if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
+          lastErr = eMsg(e)
+        }
       }
       setResErr(lastErr)
     } finally { setResBusy(false) }
@@ -763,6 +918,8 @@ function AppInner() {
         {view === 'anime' && anime && (
           <AnimeView anime={anime}
                      onPlayEp={playEp}
+                     onLoadMoreEpisodes={loadMoreEpisodes}
+                     epLoadingMore={epLoadingMore}
                      onBack={goBackOrigin} />
         )}
         {view === 'player' && (
@@ -770,7 +927,7 @@ function AppInner() {
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx}
                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
-                      resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr}
+                      resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr} megaActive={megaActive} megaPct={megaPct}
                       onLoadResOpts={loadResOpts} onChangeRes={changeRes} />
         )}
         {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'beranda')} onNavigate={setView} />}
@@ -1671,9 +1828,12 @@ interface AnimeViewProps {
   // resolusi terakhir, try semua server). Ga ada modal pilih server lagi.
   onPlayEp: (idx: number) => void
   onBack: () => void
+  // Lazy walk oploverz: muat halaman episode tengah berikutnya.
+  onLoadMoreEpisodes?: () => void
+  epLoadingMore?: boolean
 }
 
-function AnimeView({ anime, onPlayEp, onBack }: AnimeViewProps) {
+function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore }: AnimeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
   const [detailHovered, setDetailHovered] = useState(false)
@@ -1743,6 +1903,25 @@ function AnimeView({ anime, onPlayEp, onBack }: AnimeViewProps) {
           )
         })}
       </View>
+      {(() => {
+        // Tombol lazy walk: cuma muncul kalo ada halaman tengah yang belum
+        // ke-load (oploverz page1+last doang di awal). Halaman 1 & terakhir
+        // udah di episodes() awal — epPagesLoaded awalnya [1, total].
+        const total = anime.epPagesTotal
+        if (!total || !onLoadMoreEpisodes) return null
+        const loaded = new Set(anime.epPagesLoaded || [1, total])
+        const hasMissing = Array.from({ length: total }, (_, i) => i + 1)
+          .some(p => p > 1 && p < total && !loaded.has(p))
+        if (!hasMissing) return null
+        return (
+          <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Btn ghost disabled={epLoadingMore} onPress={onLoadMoreEpisodes}>
+              {epLoadingMore ? 'Memuat episode lama…' : 'Muat episode lama'}
+            </Btn>
+            {epLoadingMore && <Spinner />}
+          </View>
+        )
+      })()}
 
     </View>
   )
@@ -1766,12 +1945,16 @@ interface PlayerViewProps {
   curRes: string | null
   resBusy: boolean
   resErr: string | null
+  // Stream aktif/dicoba dari Mega (server terakhir) — player nampilin
+  // warning + persen buffering-nya.
+  megaActive: boolean
+  megaPct: number | null
   onLoadResOpts: () => void
   onChangeRes: (opt: DownloadOpt) => void
 }
 
 function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
-                      seekTo, playerRef, seekedNonceRef, resOpts, curRes, resBusy, resErr,
+                      seekTo, playerRef, seekedNonceRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
                       onLoadResOpts, onChangeRes }: PlayerViewProps) {
   const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
@@ -1802,9 +1985,21 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
         ? <Text style={[s.hint, s.hintCenter, { textAlign: 'center' }]}>{error}</Text>
         : !stream
           ? (
-            <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 80 }]}>
+            <View style={[s.hintCenter, { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 80 }]}>
               <Spinner />
-              <Text style={s.hint}>Menghubungi server…</Text>
+              <Text style={s.hint}>{megaActive ? `Menghubungi Mega (lama)…${megaPct != null ? ` buffer ${megaPct}%` : ''}` : 'Menghubungi server…'}</Text>
+              {megaActive && megaPct != null && (
+                <View style={[s.bar, { width: '70%', maxWidth: 360 }]}>
+                  <LinearGradient colors={[C.primary, C.accent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                                  style={[s.barFill, { width: `${megaPct}%` as `${number}%` }]} />
+                </View>
+              )}
+              {megaActive && (
+                <Text style={[s.megaWarn, { textAlign: 'center', maxWidth: 520 }]}>
+                  ⚠ Server Mega — buffering bisa lama dan mengunduh file utuh di background.
+                  Kuota bisa cepat habis; ganti resolusi/server lain kalo ada.
+                </Text>
+              )}
             </View>
           )
           : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} progressCtx={progressCtx}
@@ -1829,7 +2024,16 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
             )
           })}
           {resBusy && <Spinner />}
-          {resErr && <Text style={s.badText}>{resErr}</Text>}
+          {megaActive && megaPct != null && (
+            <Text style={[s.megaWarn, { flexBasis: '100%' }]}>Buffer Mega {megaPct}% — lagi disiapin buat diputar…</Text>
+          )}
+          {resErr && <Text style={[s.badText, { flexBasis: '100%' }]}>{resErr}</Text>}
+          {megaActive && (
+            <Text style={[s.megaWarn, { flexBasis: '100%' }]}>
+              ⚠ Server Mega — buffering bisa lama dan mengunduh file utuh di background.
+              Kuota bisa cepat habis; ganti resolusi/server lain kalo ada.
+            </Text>
+          )}
         </View>
       )}
       {episodes.length > 1 && currentEpIdx !== null && (

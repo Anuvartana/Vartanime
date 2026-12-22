@@ -313,6 +313,8 @@ export function createStyles(C: Theme, ui: UiScale) {
   resChipOn: { backgroundColor: 'rgba(2,132,199,0.16)', borderColor: C.primary },
   resChipText: { fontFamily: F.bodySemibold, fontSize: 12, color: C.fgDim },
   resChipTextOn: { color: C.primary2 },
+  // Warning stream Mega (prioritas terakhir, buffering lama + full-file bg).
+  megaWarn: { fontFamily: F.bodySemibold, fontSize: 12, color: C.danger },
 
   // ── Server options ────────────────────────────────────
   optGroup: {
