@@ -1,6 +1,7 @@
 # AniList discovery client — replaces list_all/latest/search_anime as the
 # list source. Public GraphQL, no auth, native urllib (http_post_json),
 # 90 req/min limit → @cached TTL + 429 Retry-After backoff/cooldown below.
+import concurrent.futures
 import json
 import random
 import re
@@ -219,9 +220,15 @@ def apply_nsfw_flags(items):
   # Provider-scraped rail items carry no AniList metadata (title/url/image
   # only) — lookup by title, drop hide-flagged, tag blur_cover on ecchi.
   # Fail-open: miss/error → item passes through unflagged.
+  # Cold lookup diparalelkan (4 worker; AniList 90 req/min, cache menahan
+  # sebagian besar) — merge tetap serial, urutan hasil = urutan input.
+  items = items or []
+  if not items:
+    return []
+  with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    flags_list = list(ex.map(lambda it: lookup_flags(it.get('title') or ''), items))
   out = []
-  for it in items or []:
-    flags = lookup_flags(it.get('title') or '')
+  for it, flags in zip(items, flags_list):
     if flags and flags.get('hide'):
       continue
     if flags and flags.get('blur'):

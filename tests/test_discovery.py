@@ -148,6 +148,28 @@ class DiscoveryApplyFlagsTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertNotIn('blur_cover', out[0])
 
+    def test_apply_nsfw_flags_parallel_cold_lookup(self):
+        # 8 lookup @0.3s: serial = 2.4s, paralel 4 worker ≈ 0.6s. Urutan
+        # hasil WAJIB sama dengan input (plan: merge serial setelah map).
+        import time as _t
+        orig = discovery.lookup_flags
+        def slow(title):
+            _t.sleep(0.3)
+            return {'hide': title == 'Judul 3', 'blur': title == 'Judul 5'}
+        discovery.lookup_flags = slow
+        try:
+            items = [self._item(title=f'Judul {i}') for i in range(8)]
+            t0 = _t.monotonic()
+            out = discovery.apply_nsfw_flags(items)
+            elapsed = _t.monotonic() - t0
+        finally:
+            discovery.lookup_flags = orig
+        self.assertLess(elapsed, 1.5)  # FAIL sebelum fix (serial ~2.4s)
+        self.assertEqual([i['title'] for i in out],
+                         [f'Judul {i}' for i in range(8) if i != 3])
+        blurred = [i for i in out if i.get('blur_cover')]
+        self.assertEqual([i['title'] for i in blurred], ['Judul 5'])
+
 
 class DiscoveryRateLimitTest(unittest.TestCase):
     def setUp(self):
