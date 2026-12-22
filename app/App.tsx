@@ -2094,15 +2094,19 @@ function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
   const posRef = useRef(0)
   const durRef = useRef(0)
   const sentRef = useRef(-1) // posisi terakhir yang udah dikirim (cegah duplikat)
+  const lastSentAtRef = useRef(0)
   const readyRef = useRef(false) // resume-check selesai — sebelum itu jangan kirim progress ~0
 
   // Kirim progress ke backend; best-effort (gagal jaringan = diam aja,
   // posisi terakhir tetap aman di flush berikutnya).
-  const sendProgress = useCallback((position: number, duration: number) => {
+  const sendProgress = useCallback((position: number, duration: number, force = false) => {
     const ctx = ctxRef.current
     if (!ctx || !readyRef.current) return
     if (Math.abs(position - sentRef.current) < 1) return
+    const now = Date.now()
+    if (!force && now - lastSentAtRef.current < 7000) return // ponytail: 7s throttle, flush paksa di pause/end/unmount
     sentRef.current = position
+    lastSentAtRef.current = now
     api.historyProgress({
       provider: ctx.provider, series_url: ctx.series_url, title: ctx.title,
       image: ctx.image, anilist_id: ctx.anilist_id ?? null,
@@ -2150,10 +2154,10 @@ function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
         }
       }),
       player.addListener('playToEnd', () => {
-        sendProgress(player.duration, player.duration)
+        sendProgress(player.duration, player.duration, true)
       }),
       player.addListener('playingChange', payload => {
-        if (!payload.isPlaying) sendProgress(posRef.current, durRef.current)
+        if (!payload.isPlaying) sendProgress(posRef.current, durRef.current, true)
       }),
     ]
     return () => { subs.forEach(s2 => s2.remove()) }
@@ -2177,7 +2181,7 @@ function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
   }, [player])
 
   // Flush terakhir pas unmount/pindah episode (VideoCore di-remount per ep_url).
-  useEffect(() => () => { sendProgress(posRef.current, durRef.current) }, [sendProgress])
+  useEffect(() => () => { sendProgress(posRef.current, durRef.current, true) }, [sendProgress])
 
   // ponytail: fullscreenOptions.orientation='landscape' udah bikin native
   // (Android FullscreenPlayerActivity / iOS AVPlayerViewController) langsung
