@@ -12,6 +12,7 @@ import threading
 import time
 import urllib.error
 
+from . import history
 from .plugins._base import cached, http_post_json_with_headers
 
 BASE = 'https://graphql.anilist.co'
@@ -270,8 +271,65 @@ def _norm_title(s):
   return ' '.join(s.split())
 
 
+# -- Persist layer ---------------------------------------------------------
+# In-memory @cached dies on restart → cold burst re-fires every launch.
+# These helpers sit UNDER @cached: on memory miss, check SQLite first
+# (warm across restarts, zero AniList asks); after a fresh fetch, write
+# through. Fail-soft: history.cache_get/put never raise, and JSON
+# round-trips are guarded here too.
+def _persist_get(key):
+  raw = history.cache_get(key)
+  if raw is None:
+    return None
+  try:
+    return json.loads(raw)
+  except Exception:
+    return None
+
+
+def _persist_put(key, value, ttl):
+  try:
+    history.cache_put(key, json.dumps(value), ttl)
+  except Exception:
+    pass
+
+
+def _cached_persist(key, ttl, fn):
+  # L2 (SQLite) check → fn() → L1+L2 fill. Caller wraps with @cached so
+  # the hot path stays in RAM; this only runs on L1 miss/cold start.
+  # Empty results are not persisted (same rule as _base.cached) so a
+  # transient empty doesn't stick for the whole TTL.
+  hit = _persist_get(key)
+  if hit is not None:
+    return hit
+  val = fn()
+  if val not in (None, [], {}):
+    _persist_put(key, val, ttl)
+  return val
+
+
 @cached(ttl=3600)
 def lookup_flags(title):
+  # Persist wrapper: L2 hit (incl. persisted miss sentinel) short-circuits
+  # before any AniList ask; L1 is @cached above. _lookup_flags_uncached
+  # holds the real logic (throttle/budget/miss-cache) untouched.
+  if not title:
+    return None
+  key = f'lookup:{title}'
+  hit = _persist_get(key)
+  if hit is not None:
+    return None if hit.get('_miss') else hit
+  val = _lookup_flags_uncached(title)
+  if val is None:
+    # Persist the miss too: a dead title would otherwise be re-asked on
+    # every restart. Sentinel row with the miss TTL (3600s).
+    _persist_put(key, {'_miss': True}, _LOOKUP_MISS_TTL)
+  else:
+    _persist_put(key, val, 3600)
+  return val
+
+
+def _lookup_flags_uncached(title):
   # ponytail: per-title AniList SEARCH_MATCH, token-overlap guard (>=0.8
   # seperti resolve._score) buat ngindarin match judul tetangga. Return
   # None kalau miss/error → caller fail-open (item tetep tampil). Misses
@@ -461,9 +519,14 @@ def _get(variables, take=24):
   raise last
 
 
+# Catalog/list endpoints: @cached (L1 RAM) + _cached_persist (L2 SQLite)
+# so a restart is warm instead of re-bursting AniList. Keys mirror the
+# function signature (stable across restarts; season/year included where
+# the query depends on the calendar).
 @cached(ttl=86400)
 def top(n=24):
-  return _get({'perPage': n, 'sort': ['POPULARITY_DESC']}, n)
+  return _cached_persist(f'top:{n}', 86400, lambda: _get(
+      {'perPage': n, 'sort': ['POPULARITY_DESC']}, n))
 
 
 @cached(ttl=3600)
@@ -474,14 +537,19 @@ def seasonal(n=24):
   # serves hero + seasonal); ongoing is POPULARITY_DESC RELEASING so the
   # pool order still matches. Pool is 50 deep; asking n>50 falls back to
   # a direct query so callers aren't silently capped.
-  pool = ongoing(_HERO_POOL)
-  if n <= len(pool):
-    return pool[:n]
+  def _seasonal_pool():
+    pool = ongoing(_HERO_POOL)
+    if n <= len(pool):
+      return pool[:n]
+    import datetime
+    now = datetime.datetime.now()
+    season = _SEASONS[(now.month - 1) // 3]
+    return _get({'perPage': n, 'season': season, 'seasonYear': now.year,
+                 'sort': ['POPULARITY_DESC']}, n)
   import datetime
   now = datetime.datetime.now()
-  season = _SEASONS[(now.month - 1) // 3]
-  return _get({'perPage': n, 'season': season, 'seasonYear': now.year,
-               'sort': ['POPULARITY_DESC']}, n)
+  skey = f"seasonal:{now.year}:{_SEASONS[(now.month - 1) // 3]}:{n}"
+  return _cached_persist(skey, 3600, _seasonal_pool)
 
 
 _HERO_POOL = 50  # ongoing seasonal pool the banner samples from
@@ -494,8 +562,10 @@ def ongoing(n=_HERO_POOL):
   import datetime
   now = datetime.datetime.now()
   season = _SEASONS[(now.month - 1) // 3]
-  return _get({'perPage': n, 'season': season, 'seasonYear': now.year,
-               'status': 'RELEASING', 'sort': ['POPULARITY_DESC']}, n)
+  okey = f'ongoing:{now.year}:{season}:{n}'
+  return _cached_persist(okey, 1800, lambda: _get(
+      {'perPage': n, 'season': season, 'seasonYear': now.year,
+       'status': 'RELEASING', 'sort': ['POPULARITY_DESC']}, n))
 
 
 def hero(n=_HERO_N):
@@ -508,17 +578,22 @@ def hero(n=_HERO_N):
 
 @cached(ttl=86400)
 def by_genre(genre, n=24):
-  return _get({'perPage': n, 'genre': genre, 'sort': ['POPULARITY_DESC']}, n)
+  return _cached_persist(f'genre:{genre}:{n}', 86400, lambda: _get(
+      {'perPage': n, 'genre': genre, 'sort': ['POPULARITY_DESC']}, n))
 
 
 @cached(ttl=300)
 def search(query, n=8):
+  # ponytail: search stays RAM-only — query space is unbounded (user
+  # typing) and TTL is 5 min; persisting it would bloat the table with
+  # one-off typos. The throttle in _post still gates every ask.
   return _get({'perPage': n, 'search': query, 'sort': ['SEARCH_MATCH']}, n)
 
 
 @cached(ttl=86400)
 def browse(sort='POPULARITY_DESC', n=50, page=1):
-  return _get({'page': page, 'perPage': n, 'sort': [sort]}, n)
+  return _cached_persist(f'browse:{sort}:{n}:{page}', 86400, lambda: _get(
+      {'page': page, 'perPage': n, 'sort': [sort]}, n))
 
 
 # Common genres from AniList's taxonomy (popular in Indonesia).

@@ -173,6 +173,17 @@ class DiscoveryApplyFlagsTest(unittest.TestCase):
 
 class DiscoveryRateLimitTest(unittest.TestCase):
     def setUp(self):
+        # Isolate the persist layer too: real-DB hits would make these
+        # tests order-dependent (a title once persisted never re-asks).
+        import os, tempfile
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._old_db = os.environ.get('VARTANIME_HISTORY_DB')
+        os.environ['VARTANIME_HISTORY_DB'] = os.path.join(
+            self._tmpdir.name, 'history.db')
+        from vartanime import history as _hist
+        _hist._inited_path[0] = None
+        from vartanime.plugins._base import _CACHE, _CACHE_AT
+        _CACHE.clear(); _CACHE_AT.clear()
         self.calls = []
         self.sleeps = []
         self._orig_post = discovery.http_post_json_with_headers
@@ -187,12 +198,22 @@ class DiscoveryRateLimitTest(unittest.TestCase):
         _time.sleep = self.sleeps.append
 
     def tearDown(self):
+        import os
         discovery.http_post_json_with_headers = self._orig_post
         _time.sleep = self._orig_sleep
         discovery._cooldown_until = self._orig_cooldown
         discovery._rl_remaining = self._orig_remaining
         discovery._rl_reset_at = self._orig_reset
         discovery._LOOKUP_MISS.clear()
+        if self._old_db is None:
+            os.environ.pop('VARTANIME_HISTORY_DB', None)
+        else:
+            os.environ['VARTANIME_HISTORY_DB'] = self._old_db
+        from vartanime import history as _hist
+        _hist._inited_path[0] = None
+        from vartanime.plugins._base import _CACHE, _CACHE_AT
+        _CACHE.clear(); _CACHE_AT.clear()
+        self._tmpdir.cleanup()
 
     def _headers(self, remaining='29', reset='9999999999', limit='30'):
         import email.message
@@ -297,10 +318,95 @@ class DiscoveryRateLimitTest(unittest.TestCase):
         self.assertNotIn('Judul Kena Throttle', discovery._LOOKUP_MISS)
 
 
+class DiscoveryPersistTest(unittest.TestCase):
+    # Persist layer: restart (RAM cache cleared) must not re-ask AniList.
+    def setUp(self):
+        import os, tempfile
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._old_db = os.environ.get('VARTANIME_HISTORY_DB')
+        os.environ['VARTANIME_HISTORY_DB'] = os.path.join(
+            self._tmpdir.name, 'history.db')
+        from vartanime import history
+        from vartanime.plugins._base import _CACHE, _CACHE_AT
+        history._inited_path[0] = None
+        _CACHE.clear(); _CACHE_AT.clear()
+        discovery._LOOKUP_MISS.clear()
+        discovery._rl_remaining = None
+        discovery._rl_reset_at = 0.0
+        discovery._cooldown_until = 0.0
+        self.calls = []
+        self._orig_post = discovery.http_post_json_with_headers
+        def fake(url, payload, timeout=15):
+            self.calls.append(payload)
+            return ({'data': {'Page': {'media': [
+                {'id': 21, 'isAdult': False,
+                 'title': {'romaji': 'One Piece', 'english': 'One Piece'},
+                 'coverImage': {'large': 'x', 'extraLarge': 'y'},
+                 'description': '', 'genres': ['Shounen'],
+                 'tags': [], 'averageScore': 87,
+                 'startDate': {'year': 1999}}]}}},
+                self._h())
+        discovery.http_post_json_with_headers = fake
+
+    def _h(self):
+        import email.message
+        h = email.message.Message()
+        h['X-RateLimit-Remaining'] = '29'
+        h['X-RateLimit-Reset'] = '9999999999'
+        h['X-RateLimit-Limit'] = '30'
+        return h
+
+    def tearDown(self):
+        import os
+        discovery.http_post_json_with_headers = self._orig_post
+        if self._old_db is None:
+            os.environ.pop('VARTANIME_HISTORY_DB', None)
+        else:
+            os.environ['VARTANIME_HISTORY_DB'] = self._old_db
+        from vartanime import history
+        history._inited_path[0] = None
+        self._tmpdir.cleanup()
+
+    def _simulate_restart(self):
+        from vartanime.plugins._base import _CACHE, _CACHE_AT
+        _CACHE.clear(); _CACHE_AT.clear()
+        discovery._LOOKUP_MISS.clear()
+        discovery._rl_remaining = None
+        discovery._rl_reset_at = 0.0
+        discovery._cooldown_until = 0.0
+
+    def test_top_survives_restart_zero_new_asks(self):
+        a = discovery.top(3)
+        self.assertEqual(len(a), 1)
+        n1 = len(self.calls)
+        self._simulate_restart()
+        b = discovery.top(3)
+        self.assertEqual(a, b)
+        self.assertEqual(len(self.calls), n1)  # FAIL sebelum persist
+
+    def test_lookup_hit_and_miss_survive_restart(self):
+        hit = discovery.lookup_flags('One Piece')
+        self.assertIsNotNone(hit)
+        miss = discovery.lookup_flags('Judul Gaib XYZ')
+        self.assertIsNone(miss)
+        n1 = len(self.calls)
+        self._simulate_restart()
+        self.assertEqual(discovery.lookup_flags('One Piece'), hit)
+        self.assertIsNone(discovery.lookup_flags('Judul Gaib XYZ'))
+        self.assertEqual(len(self.calls), n1)  # nol ask baru setelah restart
+
+
 class SeasonalSharedPoolTest(unittest.TestCase):
     def test_seasonal_reads_shared_ongoing_pool(self):
         # seasonal() must not fire its own AniList query when the
         # ongoing() pool (hero) is already fetched (fix #3).
+        import os, tempfile
+        tmpdir = tempfile.TemporaryDirectory()
+        old_db = os.environ.get('VARTANIME_HISTORY_DB')
+        os.environ['VARTANIME_HISTORY_DB'] = os.path.join(
+            tmpdir.name, 'history.db')
+        from vartanime import history as _hist
+        _hist._inited_path[0] = None
         calls = []
         orig_get = discovery._get
         pool = [{'id': f'anilist-{i}'} for i in range(50)]
@@ -318,8 +424,14 @@ class SeasonalSharedPoolTest(unittest.TestCase):
             self.assertIn('status', calls[0][0])  # ongoing RELEASING query
         finally:
             discovery._get = orig_get
+            if old_db is None:
+                os.environ.pop('VARTANIME_HISTORY_DB', None)
+            else:
+                os.environ['VARTANIME_HISTORY_DB'] = old_db
+            _hist._inited_path[0] = None
             from vartanime.plugins._base import _CACHE, _CACHE_AT
             _CACHE.clear(); _CACHE_AT.clear()
+            tmpdir.cleanup()
 
 
 class CachedSingleFlightTest(unittest.TestCase):

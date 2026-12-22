@@ -32,6 +32,28 @@ class HistoryTestCase(unittest.TestCase):
             conn.close()
         self.assertIn('series', names)
         self.assertIn('episode_progress', names)
+        self.assertIn('discovery_cache', names)
+
+    def test_cache_get_put_roundtrip_and_expiry(self):
+        history.cache_put('top:24', '[{"id": 1}]', ttl=3600)
+        self.assertEqual(history.cache_get('top:24'), '[{"id": 1}]')
+        self.assertIsNone(history.cache_get('top:999'))
+        # ttl=0 → already expired on next read
+        history.cache_put('top:0', '[]', ttl=0)
+        self.assertIsNone(history.cache_get('top:0'))
+
+    def test_cache_fail_soft_on_corrupt_db(self):
+        # Corrupt DB file → cache_get must return None, cache_put must
+        # not raise (cache can never break the request path).
+        history.cache_put('top:24', '[]', ttl=60)  # create a real DB first
+        history._inited_path[0] = None
+        with open(self.db, 'wb') as f:
+            f.write(b'not a sqlite file at all')
+        self.assertIsNone(history.cache_get('top:24'))
+        history.cache_put('top:24', '[]', ttl=60)  # must not raise
+        # Reset init state so tearDown's tmpdir cleanup can unlink the
+        # (still-open-by-sqlite) corrupt file on Windows.
+        history._inited_path[0] = None
 
     # -- Task 2: upsert_progress ------------------------------------------
 

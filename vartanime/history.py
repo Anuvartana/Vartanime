@@ -1,6 +1,9 @@
 # Watch history storage (SQLite, stdlib only).
 # DB location: $VARTANIME_HISTORY_DB overrides (tests/debugging); default
 # ~/.vartanime/history.db under HOME (Chaquopy sets HOME=filesDir on Android).
+# Also holds discovery_cache (AniList) — see bottom of file. Persisting
+# AniList answers across restarts is what structurally kills the cold
+# burst that used to eat the 30/min window on every app launch.
 import os
 import sqlite3
 import threading
@@ -34,6 +37,11 @@ CREATE TABLE IF NOT EXISTS episode_progress (
 );
 CREATE INDEX IF NOT EXISTS idx_ep_series_updated ON episode_progress(series_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_series_updated ON series(updated_at DESC);
+CREATE TABLE IF NOT EXISTS discovery_cache (
+  cache_key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  expires_at REAL NOT NULL
+);
 """
 
 
@@ -48,9 +56,15 @@ def _conn():
   if parent:
     os.makedirs(parent, exist_ok=True)
   conn = sqlite3.connect(path)
-  conn.row_factory = sqlite3.Row
-  conn.execute('PRAGMA journal_mode=WAL')
-  conn.execute('PRAGMA foreign_keys=ON')
+  try:
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA journal_mode=WAL')
+    conn.execute('PRAGMA foreign_keys=ON')
+  except Exception:
+    # Never leak the handle (Windows file lock blocks cleanup/repair);
+    # connect() already succeeded, so close before propagating.
+    conn.close()
+    raise
   return conn
 
 
@@ -65,12 +79,21 @@ def init_db():
     if _inited_path[0] == path:
       return
     _inited_path[0] = path
-    conn = _conn()
+    conn = None
     try:
+      conn = _conn()
       conn.executescript(_SCHEMA)
       conn.commit()
+    except Exception:
+      # Corrupt/unreadable DB: callers (upsert/list/cache) each open
+      # their own connection and fail-soft there. Never leak the handle
+      # (Windows file lock would block later cleanup/repair), and
+      # unmark so the next call retries instead of assuming success.
+      _inited_path[0] = None
+      raise
     finally:
-      conn.close()
+      if conn is not None:
+        conn.close()
 
 
 def _now():
@@ -248,3 +271,43 @@ def clear(series_id=None):
     conn.commit()
   finally:
     conn.close()
+
+
+# -- Discovery cache (AniList) --------------------------------------------
+# Persisted @cached answers so a restart doesn't re-burst AniList with
+# cold fetches. Keys are built by discovery.py (stable, readable strings
+# like 'top:24' / 'lookup:<title>'). Fail-soft everywhere: any DB error
+# → treat as miss / skip write. Cache must NEVER break the request path;
+# a corrupt/missing DB degrades to in-memory caching only.
+def cache_get(key):
+  try:
+    init_db()
+    conn = _conn()
+    try:
+      row = conn.execute(
+        'SELECT value_json FROM discovery_cache'
+        ' WHERE cache_key=? AND expires_at>?',
+        (key, _now())).fetchone()
+      return row[0] if row else None
+    finally:
+      conn.close()
+  except Exception:
+    return None
+
+
+def cache_put(key, value_json, ttl):
+  try:
+    init_db()
+    conn = _conn()
+    try:
+      conn.execute(
+        'INSERT INTO discovery_cache (cache_key, value_json, expires_at)'
+        ' VALUES (?, ?, ?)'
+        ' ON CONFLICT(cache_key) DO UPDATE SET'
+        ' value_json=excluded.value_json, expires_at=excluded.expires_at',
+        (key, value_json, _now() + float(ttl)))
+      conn.commit()
+    finally:
+      conn.close()
+  except Exception:
+    pass
