@@ -44,8 +44,11 @@ _DESC_CAP = 400
 #   - hide outright: isAdult, genre Hentai, or an adult-flagged Sexual
 #     Content tag at rank >= _HIDE_MIN_RANK — never surface.
 #   - blur_cover: genre Ecchi, a high-rank Nudity tag, or an adult-flagged
-#     Sexual Content tag at rank >= _BLUR_TAG_RANK — item stays, frontend
-#     blurs the cover until hover. Both gates are rank-based, not bare
+#     *visual* Sexual Content tag (_BLUR_SEXUAL_TAGS) at rank >=
+#     _BLUR_TAG_RANK — item stays, frontend blurs the cover until hover.
+#     Plot/theme Sexual Content tags (e.g. Prostitution on Kusuriya S3,
+#     rank 80) do NOT blur: they describe the story, not the cover. Both
+#     gates are rank-based, not bare
 #     presence: the Nudity tag sits on plenty of normal covers (Vinland
 #     Saga rank 26, AoT 20 — one fanservice scene is enough), and ecchi TV
 #     carries stray adult tags (measured live 2026-12-22: Dark Summoner to
@@ -60,6 +63,10 @@ _HIDE_MIN_RANK = 90
 _BLOCK_GENRES = {'Hentai'}
 _BLUR_GENRES = {'Ecchi'}
 _BLUR_TAGS = {'Nudity'}
+# Visual-only Sexual Content tags that signal a suggestive cover. Plot/theme
+# tags (Prostitution, Slavery, ...) stay unblurred even at high rank.
+_BLUR_SEXUAL_TAGS = {'Nudity', 'Hypersexuality', 'Femdom', 'Boobjob',
+                     'Fellatio', 'Large Breasts', 'Tentacles'}
 
 _LOOKUP_MIN = 0.8
 # Season/part suffixes that don't change identity of the base series on
@@ -87,6 +94,7 @@ def _blur_cover(a):
   return any(
       (t.get('name') in _BLUR_TAGS and (t.get('rank') or 0) >= _BLUR_MIN_RANK)
       or (t.get('category') == 'Sexual Content' and t.get('isAdult')
+          and t.get('name') in _BLUR_SEXUAL_TAGS
           and (t.get('rank') or 0) >= _BLUR_TAG_RANK)
       for t in a.get('tags') or [])
 

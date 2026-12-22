@@ -66,6 +66,16 @@ class DiscoveryItemsTest(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertFalse(items[0]['blur_cover'])
 
+    def test_plot_sexual_tag_high_rank_not_blurred(self):
+        # Prostitution (Kusuriya S3, rank 80) is a plot tag, not visual —
+        # high rank must not blur a normal cover.
+        items = discovery._items([self._a(tags=[
+            {'name': 'Prostitution', 'category': 'Sexual Content',
+             'isAdult': True, 'rank': 80},
+        ])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]['blur_cover'])
+
     def test_ecchi_genre_kept_but_blurred(self):
         items = discovery._items(
             [self._a(genres=['Action', 'Ecchi'])], take=24)
