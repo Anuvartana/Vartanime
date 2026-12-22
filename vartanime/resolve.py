@@ -5,6 +5,8 @@ import concurrent.futures
 import json
 import os
 import re
+import threading
+import time
 
 _MAP_FILE = os.path.join(os.path.expanduser("~"), ".vartanime", "map.json")
 # Bump tiap scorer/ladder di file ini berubah → entry cache lama (yang bisa
@@ -20,11 +22,34 @@ except (FileNotFoundError, json.JSONDecodeError):
   pass
 
 
+_map_lock = threading.Lock()
+_save_dirty = [False]
+_last_save = [0.0]
+_SAVE_MIN_INTERVAL = 5  # detik: flush sinkron maks 1x/5s lewat flag waktu
+
+def _request_save():
+  # ponytail: tandai kotor saja; flush di _save_soon oleh pemanggil berikutnya
+  # (deterministic, tanpa timer/thread). Judul berikutnya dalam jendela sama
+  # tidak menulis file — entry-nya ikut ke-flush bareng save berikutnya,
+  # atau oleh _save_soon eksplisit bila app idle cukup lama.
+  _save_dirty[0] = True
+
+def _save_soon():
+  now = time.monotonic()
+  if _save_dirty[0] and now - _last_save[0] >= _SAVE_MIN_INTERVAL:
+    _save()
+    _last_save[0] = now
+    _save_dirty[0] = False
+
 def _save():
-  tmp = _MAP_FILE + ".tmp"
+  # Dump di bawah _map_lock ke .tmp unik per-thread lalu os.replace — dua
+  # thread tidak lagi balapan di file .tmp yang sama.
+  tmp = _MAP_FILE + f".tmp{threading.get_ident()}"
   os.makedirs(os.path.dirname(tmp), exist_ok=True)
+  with _map_lock:
+    data = json.dumps(_map)
   with open(tmp, "w") as f:
-    json.dump(_map, f)
+    f.write(data)
   os.replace(tmp, _MAP_FILE)
 
 
@@ -169,8 +194,14 @@ def _ladder(plugin, title, min_score):
     hits = plugin.search_anime(q) or []
     if not hits:
       continue
-    best = max(hits, key=lambda h: _score(title, h.get('title', ''), h.get('url', '')))
-    if _score(title, best.get('title', ''), best.get('url', '')) >= min_score:
+    # Skor best dihitung sekali (dulu: max() + cek threshold masing-masing
+    # manggil _score — _score itu regex-heavy, 2x kerja per hits).
+    best, best_score = None, -1.0
+    for h in hits:
+      s = _score(title, h.get('title', ''), h.get('url', ''))
+      if s > best_score:
+        best, best_score = h, s
+    if best_score >= min_score:
       return hits, best
     fallback = fallback or hits
   return fallback, None
@@ -204,8 +235,10 @@ def resolve(plugin_list, title, min_score=0.45):
     if best:
       out[name] = best['url']
   if out:
-    _map[key] = out
-    _save()
+    with _map_lock:
+      _map[key] = out
+    _request_save()
+    _save_soon()
   return out
 
 
