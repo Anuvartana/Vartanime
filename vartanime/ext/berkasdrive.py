@@ -1,22 +1,24 @@
 # BerkasDrive resolver: nimegami.id download path → direct MP4.
 # downloads() in plugins/nimegami.py emits the /<slug>-sub-indo/download/...
 # path; the site 302s to vsys-srv.berkasdrive.com/hal/download/<uuid>,
-# an HTML interstitial whose one file link points at
-# /public/download/<uuid> — that URL 302s (once) to
-# direct-download.berkasdrive.com and serves video/mp4. Every call
+# then 302s again to moldocloud.com/u/<id>/download/<uuid> (live 2026-12-22:
+# BerkasDrive added this extra hop — school-days 360p/480p failed to resolve
+# at all until moldocloud was allowlisted in _base.py), an HTML interstitial
+# whose one file link points at /public/download/<uuid> — that URL 302s
+# (once) to directdl.moldocloud.com and serves video/mp4. Every call
 # re-fetches the interstitial fresh (the uuid hop is cheap; no caching).
 import re
 from urllib.parse import urlparse
 
 from ..plugins._base import HEADERS, http_get
 
-_HOSTS = {'berkasdrive.com'}
+_HOSTS = {'berkasdrive.com', 'moldocloud.com', 'directdl.moldocloud.com'}
 
 
 def _is_berkasdrive(url):
   host = (urlparse(url).hostname or '').lower()
   return host in _HOSTS or host.endswith('.berkasdrive.com') or \
-    host == 'nimegami.id'
+    host.endswith('.moldocloud.com') or host == 'nimegami.id'
 
 
 def scrape(url):
@@ -30,7 +32,8 @@ def scrape(url):
       url = 'https://nimegami.id' + url
     host = (urlparse(url).hostname or '').lower()
     # direct-download host serves the file itself — already resolved.
-    if host == 'direct-download.berkasdrive.com':
+    if host == 'direct-download.berkasdrive.com' or \
+        host == 'directdl.moldocloud.com':
       return url
     # Interstitial step: fetch the page, lift the /public/download/ href.
     _, _, fheaders, body = http_get(url, timeout=20, headers=HEADERS)

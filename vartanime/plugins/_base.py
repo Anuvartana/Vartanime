@@ -36,6 +36,7 @@ _ALLOWED_HOST_RE = (
   r'(?:[\w-]+\.)*animasu\.dog|'
   r'(?:[\w-]+\.)*oploverz\.(?:xin|ac)|(?:[\w-]+\.)*filedon\.co|'
   r'(?:[\w-]+\.)*nimegami\.id|(?:[\w-]+\.)*berkasdrive\.com|'
+  r'(?:[\w-]+\.)*(?:moldocloud|directdl\.moldocloud)\.com|'
   r'(?:[\w-]+\.)*r2\.cloudflarestorage\.com|'
   r'(?:[\w-]+\.)*blogger\.com|(?:[\w-]+\.)*googlevideo\.com|'
   r'graphql\.anilist\.co|'

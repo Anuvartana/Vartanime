@@ -686,11 +686,16 @@ function AppInner() {
       // (probe live: nimegami BerkasDrive/FileDon/Pdrain 500 semua, Blogger
       // sehat), jadi satu kegagalan ≠ resolusi ini gagal. Pola sama kayak
       // playEp yang nyoba tiap opsi sampe satu yang stream.
+      // Kalo grup yang di-tap abis semua (mis. School Days 480p/360p cuma
+      // punya satu server BerkasDrive yang mati), JANGAN langsung error —
+      // lanjut nyoba resolusi lain (highest-first, urutan resOpts) sampe
+      // satu yang stream. Error cuma kalo SEMUA opsi episode ini gagal.
       const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
-      const cands = (resOpts || []).filter(o => keyOf(o.label) === keyOf(opt.label))
-      if (!cands.length) cands.push(opt)
+      const group = (resOpts || []).filter(o => keyOf(o.label) === keyOf(opt.label))
+      if (!group.length) group.push(opt)
+      const rest = (resOpts || []).filter(o => keyOf(o.label) !== keyOf(opt.label))
       let lastErr = 'Gagal ganti resolusi.'
-      for (const c of cands) {
+      for (const c of [...group, ...rest]) {
         try {
           const r = await api.play(c.url, c.label)
           if (!r.stream) { lastErr = r.error || lastErr; continue }
