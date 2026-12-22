@@ -474,18 +474,32 @@ function AppInner() {
         // semua plugin. Probe yang sudah selesai duluan ikut langsung.
         const { alive: _a, ...winRest } = win
         const enrichFromProbes = (async (): Promise<SourceEps[] | null> => {
-          const settled = await Promise.allSettled(runs.map(r => r.p))
+          // Progressive: tiap probe settle langsung nempel ke `sources`
+          // state (bukan allSettled nunggu si paling lambat — oploverz
+          // 118 halaman bisa 5s+). `filled` yang udah settle duluan
+          // langsung kepake ensureSources pas episode diklik cepet.
           const filled: SourceEps[] = []
-          for (const r of settled) {
-            if (r.status === 'fulfilled' && r.value?.episodes?.length) {
-              filled.push({ prov: r.value.provider, url: r.value.url, eps: r.value.episodes })
+          const appendFilled = () => {
+            const ordered = [
+              { prov: win.provider, url: win.url, eps: win.episodes },
+              ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
+            ]
+            if (ordered.length > 1) {
+              setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider
+                ? { ...prev, sources: ordered } : prev)
             }
+            return ordered
           }
-          const ordered = [
-            { prov: win.provider, url: win.url, eps: win.episodes },
-            ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
-          ]
-          return ordered.length > 1 ? ordered : null
+          await Promise.allSettled(runs.map(async r => {
+            const v = await r.p
+            if (v?.episodes?.length && !(v.provider === win.provider && v.url === win.url)) {
+              filled.push({ prov: v.provider, url: v.url, eps: v.episodes })
+              appendFilled()
+            }
+            return v
+          }))
+          const final = appendFilled()
+          return final.length > 1 ? final : null
         })()
         enrichPromiseRef.current = enrichFromProbes
         enrichFromProbes.then(full => {
@@ -597,22 +611,42 @@ function AppInner() {
     setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null); setCurRes(null)
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
-      const srcs = await ensureSources(st)
-      const merged = await mergedDownloads(srcs, idx, ep)
-      const opts = merged.length ? merged : (await api.downloads(ep.url, st.provider)).options
-      if (!opts.length) { setStreamError('Tidak ada server tersedia'); return }
-      for (const opt of playOrder(opts, lastResRef.current)) {
-        try {
-          const r = await api.play(opt.url, opt.label)
-          if (r.stream) {
-            noteResUsed(opt.label)
-            setCurRes(opt.label)
-            setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
-            return
-          }
-        } catch { /* coba option berikut */ }
+      // Opsi 1 (progressive play): play pertama dari yang udah ada di
+      // tangan SEKARANG (st.sources yang enrich-nya udah settle, atau
+      // anchor/winner doang) — jangan nunggu ensureSources/enrich penuh
+      // (oploverz 118 halaman ≈ 5s+, cap 8s). Cuma kalo SEMUA opsi fase 1
+      // gagal, baru fase 2: tunggu enrich (cap 8s) + scrape semua
+      // provider + coba lagi. Worst case fase 2 cuma kejadian pas
+      // anchor emang mati — nunggu sebentar lebih baik daripada error.
+      const anchor: SourceEps = { prov: st.provider, url: st.url, eps: st.episodes }
+      const tryPlay = async (opts: DownloadOpt[]): Promise<boolean> => {
+        for (const opt of playOrder(opts, lastResRef.current)) {
+          try {
+            const r = await api.play(opt.url, opt.label)
+            if (r.stream) {
+              noteResUsed(opt.label)
+              setCurRes(opt.label)
+              setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
+              return true
+            }
+          } catch { /* coba option berikut */ }
+        }
+        return false
       }
-      setStreamError('Semua server gagal. Coba lagi nanti.')
+      const base = st.sources?.length ? st.sources : [anchor]
+      let merged = await mergedDownloads(base, idx, ep)
+      let opts = merged.length ? merged : (await api.downloads(ep.url, st.provider)).options
+      if (opts.length && await tryPlay(opts)) return
+      // Fase 2: fase 1 kosong/gagal semua → enrich penuh, scrape semua.
+      const full = await ensureSources(st)
+      const sameAsBase = full.length === base.length &&
+        full.every((s, i) => s.prov === base[i].prov && s.url === base[i].url)
+      if (!sameAsBase) {
+        merged = await mergedDownloads(full, idx, ep)
+        opts = merged.length ? merged : opts
+        if (opts.length && await tryPlay(opts)) return
+      }
+      setStreamError(opts.length ? 'Semua server gagal. Coba lagi nanti.' : 'Tidak ada server tersedia')
     } catch (err) { setStreamError(eMsg(err)) }
   }
 
