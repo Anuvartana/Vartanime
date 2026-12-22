@@ -170,13 +170,43 @@ function AppInner() {
   // Enrich background yang lagi jalan buat anime yang lagi kebuka — dipinjam
   // `pick`/`playEp` biar episode yang diklik cepat tetap ikut plugin lain.
   const enrichPromiseRef = useRef<Promise<SourceEps[] | null> | null>(null)
+  // Snapshot asal buat back: view/homeTab/results/query/genre + scrollY pas
+  // anime kebuka. Dulu buka anime nge-setResults(null) + back manggil goHome
+  // (reset query/tab/scroll) — hasilnya selalu balik ke beranda kosong.
+  const backSnapRef = useRef<{ view: ViewName; homeTab: HomeTab; results: Item[] | null; query: string; genre: string; genreItems: Item[] | null; scrollY: number } | null>(null)
+  const scrollYRef = useRef(0)
+  const restoreScrollRef = useRef<number | null>(null)
+  const navGuardRef = useRef(false) // web: true pas lagi di tengah goBackOrigin/goHome biar nggak push history ulang
 
   const scrollTop = () => scrollRef.current?.scrollTo({ y: 0, animated: false })
+
+  // Simpan snapshot asal SEBELUM results dibuang di openAnime/openDetail —
+  // back dari detail/player balikin persis ke sana (tab search + scroll
+  // sama). Cuma snapshot home yang bermakna; list/history punya scroll
+  // sendiri yang ke-unmount, jadi back dari sana tetap goHome.
+  const snapshotBack = () => {
+    if (view === 'home') {
+      backSnapRef.current = { view, homeTab, results, query, genre, genreItems, scrollY: scrollYRef.current }
+    } else {
+      backSnapRef.current = null
+    }
+  }
+
+  const goBackOrigin = () => {
+    const snap = backSnapRef.current
+    backSnapRef.current = null
+    if (!snap) { goHome(); return }
+    navGuardRef.current = true // web: jangan push entry baru buat back ini
+    setView(snap.view); setHomeTab(snap.homeTab); setResults(snap.results)
+    setQuery(snap.query); setGenre(snap.genre); setGenreItems(snap.genreItems)
+    setSearching(false); setCands(null)
+    restoreScrollRef.current = snap.scrollY
+  }
 
   // Pindah sub-tab Home: selalu balik ke view home + reset scroll. Hasil
   // search dibuang (render override-nya cuma numpang di home) — persis goHome.
   const switchTab = (t: HomeTab) => {
-    setView('home'); setHomeTab(t); setResults(null); setSearching(false); scrollTop()
+    setView('home'); setHomeTab(t); setResults(null); setSearching(false); backSnapRef.current = null; scrollTop()
   }
 
   useEffect(() => {
@@ -205,28 +235,75 @@ function AppInner() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (view === 'player') { setView('anime'); return true }
-      if (view === 'anime') { goHome(); return true }
+      if (view === 'anime') { goBackOrigin(); return true }
       if (view === 'list') { goHome(); return true }
       if (view === 'history') { goHome(); return true }
+      if (view === 'home' && results != null) { setResults(null); setQuery(''); backSnapRef.current = null; scrollTop(); return true }
       if (view === 'home' && homeTab !== 'beranda') { setHomeTab('beranda'); scrollTop(); return true }
       return false
     })
     return () => sub.remove()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, homeTab])
+  }, [view, homeTab, results])
+
+  // Browser back (web/HP): BackHandler = no-op di web, jadi tombol back
+  // browser nggak nyampai state sama sekali. Push satu entry tiap pindah
+  // view; popstate balikin ke state sebelumnya (anime→origin, origin→home).
+  const viewRef = useRef(view)
+  viewRef.current = view
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    const onPop = () => {
+      if (navGuardRef.current) return
+      const v = viewRef.current
+      if (v === 'player') setView('anime')
+      else if (v === 'anime') goBackOriginRef.current()
+      else if (v === 'list' || v === 'history') goHomeRef.current()
+      else if (resultsRef.current != null) { setResults(null); setQuery(''); backSnapRef.current = null; scrollTop() }
+      else if (homeTabRef.current !== 'beranda') { setHomeTab('beranda'); scrollTop() }
+      // posisi root: nggak ada yang di-pop, biarin browser yang keluar
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const resultsRef = useRef(results)
+  resultsRef.current = results
+  const homeTabRef = useRef(homeTab)
+  homeTabRef.current = homeTab
+
+  // Push history entry tiap view berubah (kecuali yang lagi di-pop sendiri).
+  const firstViewRef = useRef(true)
+  useEffect(() => {
+    if (Platform.OS !== 'web') return
+    if (firstViewRef.current) { firstViewRef.current = false; return }
+    if (navGuardRef.current) { navGuardRef.current = false; return }
+    try { window.history.pushState(null, '') } catch {}
+  }, [view])
 
   const submit = () => {
     const q = query.trim()
     if (!q) return setResults(null)
     setView('home'); setHomeTab('beranda'); scrollTop()  // search harus keluar dari halaman anime/player dulu
     setSearching(true)
+    backSnapRef.current = null // search baru: origin lama (anime sebelumnya) nggak relevan lagi
     api.discover('search', 'q=' + encodeURIComponent(q))
       .then(r => setResults(r.results ?? []))
       .catch(err => setError(eMsg(err)))
       .finally(() => setSearching(false))
   }
 
-  const goHome = () => { setView('home'); setHomeTab('beranda'); setResults(null); setQuery(''); setCands(null); setGenre('Semua'); scrollTop() }
+  const goHome = () => { navGuardRef.current = true; setView('home'); setHomeTab('beranda'); setResults(null); setQuery(''); setCands(null); setGenre('Semua'); backSnapRef.current = null; scrollTop() }
+
+  // Ref ke goBackOrigin/goHome terbaru buat popstate listener (mount sekali,
+  // baca state lewat ref biar nggak stale). Diisi di sini — setelah kedua
+  // fungsi dideklarasikan, biar nggak kena TDZ.
+  const goBackOriginRef = useRef(goBackOrigin)
+  goBackOriginRef.current = goBackOrigin
+  const goHomeRef = useRef(goHome)
+  goHomeRef.current = goHome
 
   const pickGenre = (g: string) => {
     setGenre(g); setGenreItems(null)
@@ -242,6 +319,7 @@ function AppInner() {
     setBusy('Memuat detail...')
     return Promise.all([api.info(url, prov), api.episodes(url, prov)])
       .then(([info, eps]) => {
+        snapshotBack()
         setAnime({ item, provider: prov, url, info: info.info, episodes: eps.episodes })
         setView('anime'); setResults(null); setCands(null)
         scrollTop()
@@ -268,6 +346,7 @@ function AppInner() {
   }
 
   const openAnime = (item: Item, w: Omit<AnimeState, 'item'>) => {
+    snapshotBack()
     setAnime({ item, ...w })
     setView('anime'); setResults(null); setCands(null)
     scrollTop()
@@ -593,7 +672,17 @@ function AppInner() {
         </View>
       ) : (
       <ScrollView ref={scrollRef} style={s.scroll} keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator={false}>
+                  showsVerticalScrollIndicator={false}
+                  onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y }}
+                  scrollEventThrottle={16}
+                  onContentSizeChange={() => {
+                    const y = restoreScrollRef.current
+                    if (y != null && view === 'home') {
+                      restoreScrollRef.current = null
+                      scrollRef.current?.scrollTo({ y, animated: false })
+                      scrollYRef.current = y
+                    }
+                  }}>
         {view === 'home' && (
           <HomeView hero={hero} seasonal={seasonal} latest={latest}
                     continueItems={continueItems} onContinuePick={pickContinue}
@@ -605,7 +694,7 @@ function AppInner() {
         )}
         {view === 'anime' && anime && (
           <AnimeView anime={anime} onPlay={handlePlay}
-                     onDownload={handleDownload} onBack={goHome}
+                     onDownload={handleDownload} onBack={goBackOrigin}
                      onEnsureSources={ensureSources} />
         )}
         {view === 'player' && (
