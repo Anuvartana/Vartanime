@@ -534,12 +534,15 @@ function AppInner() {
       const w = await probeOpen(it.provider, it.series_url)
       if (!w?.alive) { setError('Sumber tidak tersedia. Coba lagi nanti.'); return }
       const { alive: _alive, ...rest } = w
+      const newAnime: AnimeState = { item, ...rest }
       openAnime(item, rest)
       enrichSources(rest, it.title)  // plugin lain nyusul di background
       if (it.ep_index >= 0 && it.ep_index < w.episodes.length) {
-        // playEp baca state `anime` — set dulu, jalanin di tick berikutnya
-        // biar state ke-commit sebelum playEp jalan.
-        setTimeout(() => { playEpRef.current(it.ep_index) }, 0)
+        // Langsung playEpFor pakai state baru — JANGAN setTimeout nunggu
+        // `anime` ke-commit: kalau timer jalan duluan, playEpRef masih
+        // closure lama (anime null) → return diam-diam, detail kebuka
+        // tapi video ga muter (bug continue ilang).
+        void playEpFor(newAnime, it.ep_index)
       }
     } catch (err) { setError(eMsg(err)) }
     finally { setBusy('') }
@@ -550,20 +553,21 @@ function AppInner() {
 
   // Rakit konteks history buat episode yang lagi diputar — identitasnya
   // series_url+ep_url provider (stabil lintas jalur buka anime).
-  const mkProgressCtx = (epIdx: number): ProgressCtx | null => {
-    if (!anime || epIdx < 0 || epIdx >= anime.episodes.length) return null
-    const ep = anime.episodes[epIdx]
+  const mkProgressCtxFor = (st: AnimeState | null, epIdx: number): ProgressCtx | null => {
+    if (!st || epIdx < 0 || epIdx >= st.episodes.length) return null
+    const ep = st.episodes[epIdx]
     return {
-      provider: anime.provider,
-      series_url: anime.url,
-      title: (anime.info.title || anime.item?.title || '').replace(/\s+Subtitle Indonesia.*$/i, ''),
-      image: anime.item?.image_full || anime.item?.image || anime.info.image || '',
-      anilist_id: anime.item?.id ?? null,
+      provider: st.provider,
+      series_url: st.url,
+      title: (st.info.title || st.item?.title || '').replace(/\s+Subtitle Indonesia.*$/i, ''),
+      image: st.item?.image_full || st.item?.image || st.info.image || '',
+      anilist_id: st.item?.id ?? null,
       ep_url: ep.url,
       ep_title: ep.title,
       ep_index: epIdx,
     }
   }
+  const mkProgressCtx = (epIdx: number): ProgressCtx | null => mkProgressCtxFor(anime, epIdx)
 
   // Mark resolusi yang berhasil diputar sebagai "terakhir dipakai" —
   // dipanggil tiap stream beneran nyala (playEp auto-play pertama,
@@ -585,17 +589,17 @@ function AppInner() {
   // kualitas tertinggi → terendah), terus auto-try tiap opsi sampe satu
   // yang stream. Provider/resolusi/server mati di tengah jalan bukan
   // error buat user — cuma opsi berikutnya yang dicoba.
-  const playEp = async (idx: number) => {
-    if (!anime || idx < 0 || idx >= anime.episodes.length) return
-    const ep = anime.episodes[idx]
+  const playEpFor = async (st: AnimeState | null, idx: number) => {
+    if (!st || idx < 0 || idx >= st.episodes.length) return
+    const ep = st.episodes[idx]
     setCurrentEpIdx(idx)
-    setProgressCtx(mkProgressCtx(idx))
+    setProgressCtx(mkProgressCtxFor(st, idx))
     setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null); setCurRes(null)
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
-      const srcs = await ensureSources(anime)
+      const srcs = await ensureSources(st)
       const merged = await mergedDownloads(srcs, idx, ep)
-      const opts = merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options
+      const opts = merged.length ? merged : (await api.downloads(ep.url, st.provider)).options
       if (!opts.length) { setStreamError('Tidak ada server tersedia'); return }
       for (const opt of playOrder(opts, lastResRef.current)) {
         try {
@@ -612,12 +616,12 @@ function AppInner() {
     } catch (err) { setStreamError(eMsg(err)) }
   }
 
-  // Ref ke playEp terbaru — pickContinue manggilnya lewat tick berikutnya
-  // setelah state `anime` ke-commit. Diisi ulang tiap render (setelah playEp
-  // dideklarasikan, jadi nggak kena TDZ). pickContinue cuma jalan pas user
-  // klik, jauh setelah render pertama, jadi ref ini selalu keisi.
-  const playEpRef = useRef(playEp)
-  playEpRef.current = playEp
+  // playEp buat jalur yang udah punya state `anime` di tangan: klik
+  // episode di detail, prev/next, episode lain di player. Continue
+  // (pickContinue) jalan lewat playEpFor langsung pakai state barunya —
+  // setTimeout nunggu commit itu yang bikin autoplay ilang diam-diam
+  // kalau timeout-nya menang balapan dari render.
+  const playEp = (idx: number) => playEpFor(anime, idx)
 
   // Ganti resolusi di tengah nonton TANPA balik ke awal: scrape opsi episode
   // aktif sekali (cache per ep_url), terus per resolusi baru: resolve stream
