@@ -1,7 +1,7 @@
 // Vartanime — React Native (Expo SDK 57) web/native app.
 // Port pixel-faithful; backend Python (vartanime/server.py) nyaji app/dist (RN web).
 // React web Vite lama (ui/) sudah dihapus.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
   Animated, BackHandler, Modal, Platform, Pressable, ScrollView,
@@ -1583,6 +1583,7 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
   // grid sizing bareng HomeView (gridLayout)
   const { gap, cardW } = gridLayout(width)
   const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
+  const cardStyle = useMemo(() => ({ width: cardW }), [cardW])
 
   // Reset on sort change
   useEffect(() => {
@@ -1676,7 +1677,7 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
         <View style={gridStyle}>
           {items.map((it, i) => (
             <Card key={it.id} item={it} i={i} onPick={onPick}
-                  style={{ width: cardW }}
+                  style={cardStyle}
                   meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />
           ))}
         </View>
@@ -1701,7 +1702,7 @@ interface CardProps {
   progress?: { position: number; duration: number }
 }
 
-function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps) {
+const Card = memo(function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps) {
   const { C, s } = useTheme()
   const [hovered, setHovered] = useState(false)
   return (
@@ -1730,7 +1731,7 @@ function Card({ item, badge, sub, meta, i, onPick, style, progress }: CardProps)
       </View>
     </Pressable>
   )
-}
+})
 
 interface SkeletonRailProps {
   n: number
@@ -1759,7 +1760,7 @@ interface PosterProps {
   blur?: boolean
 }
 
-function Poster({ item, style, children, blur }: PosterProps) {
+const Poster = memo(function Poster({ item, style, children, blur }: PosterProps) {
   const { s } = useTheme()
   const img = item.image || ''
   if (img) {
@@ -1776,7 +1777,7 @@ function Poster({ item, style, children, blur }: PosterProps) {
       {children}
     </Shimmer>
   )
-}
+})
 
 /* ── Buttons ────────────────────────────────────────────── */
 
