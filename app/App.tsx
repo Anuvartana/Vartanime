@@ -4,7 +4,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import {
-  Animated, BackHandler, Modal, Platform, Pressable, ScrollView,
+  Animated, BackHandler, FlatList, Modal, Platform, Pressable, ScrollView,
   StatusBar as RNStatusBar, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native'
 import type { ImageStyle, NativeScrollEvent, NativeSyntheticEvent, StyleProp, TextStyle, ViewStyle } from 'react-native'
@@ -1576,12 +1576,12 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
   const [loadingMore, setLoadingMore] = useState(false)
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(true)
-  const scrollRef2 = useRef<ScrollView>(null)
+  const scrollRef2 = useRef<FlatList<Item>>(null)
 
   const PAGE_SIZE = 50
 
   // grid sizing bareng HomeView (gridLayout)
-  const { gap, cardW } = gridLayout(width)
+  const { gap, cardW, cols } = gridLayout(width)
   const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
   const cardStyle = useMemo(() => ({ width: cardW }), [cardW])
 
@@ -1668,25 +1668,31 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
         <Text style={s.sectionTitle}>Daftar Anime</Text>
       </View>
       {sortChips}
-      <ScrollView ref={scrollRef2} style={{ flex: 1 }} showsVerticalScrollIndicator={false}
-                  onScroll={e => {
-                    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
-                    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 300) loadMore()
-                  }}
-                  scrollEventThrottle={200}>
-        <View style={gridStyle}>
-          {items.map((it, i) => (
-            <Card key={it.id} item={it} i={i} onPick={onPick}
-                  style={cardStyle}
-                  meta={`${it.score ? '★ ' + it.score : ''}${it.year ? ' · ' + it.year : ''}`} />
-          ))}
-        </View>
-        {loadingMore && (
+      <FlatList
+        ref={scrollRef2}
+        key={`cols-${cols}`}
+        data={items}
+        keyExtractor={(it, i) => it.id ?? it.url ?? String(i)}
+        numColumns={cols}
+        style={{ flex: 1 }}
+        contentContainerStyle={gridStyle}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.5}
+        renderItem={({ item, index }) => (
+          <Card item={item} i={index} onPick={onPick}
+                style={cardStyle}
+                meta={`${item.score ? '★ ' + item.score : ''}${item.year ? ' · ' + item.year : ''}`} />
+        )}
+        ListFooterComponent={loadingMore ? (
           <View style={[s.hintCenter, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 24 }]}>
             <Spinner />
           </View>
-        )}
-      </ScrollView>
+        ) : null}
+      />
     </View>
   )
 }
