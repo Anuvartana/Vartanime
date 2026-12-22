@@ -240,6 +240,20 @@ def _play_direct_url(server_url, label):
   return scraper(server_url)
 
 
+def _probe_playable(direct_url):
+  # Range-probe URL final sebelum /api/play bilang sukses: scraper bisa
+  # balik URL yang upstream-nya mati (vidcache 500, CDN takedown) — tanpa
+  # probe ini frontend nganggap resolved lalu playernya layar kosong,
+  # dan loop fallback opsi/resolusi lain nggak pernah jalan. 206/200 =
+  # playable; error/status lain = False. HTTPS-only via http_stream
+  # (allowlist SSRF di _base._open berlaku).
+  try:
+    with http_stream(direct_url, timeout=15, headers={**HEADERS, 'Range': 'bytes=0-0'}) as r:
+      return r.status in (200, 206)
+  except Exception:
+    return False
+
+
 def _play_cache_worker(jid, server_url, label):
   # Embedded player (JavaFX) dulu butuh FULL file — tapi kalo file-nya
   # faststart (moov di depan), range stream /api/stream cukup: job langsung
@@ -651,6 +665,8 @@ class _Handler(BaseHTTPRequestHandler):
         'gdrive': gdrive.scrape,
       }.get(kind, pdrain.scrape)
       target = scraper(url)
+      if target and not _probe_playable(target):
+        target = None  # upstream mati (vidcache 500/takedown) → error biar frontend coba opsi/resolusi lain
       if target:
         return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
       err_name = {'blogger': 'Blogger', 'yourupload': 'YourUpload',

@@ -188,6 +188,15 @@ function AppInner() {
   const playerRef = useRef<VideoPlayer | null>(null)
   const resKeyRef = useRef<string | null>(null) // ep_url-nya cache resOpts — pindah episode invalidasi
   const seekedNonceRef = useRef(0) // nonce seek terakhir yang udah dikerjain VideoCore (cegah seek dobel)
+  // Fallback player: stream yang udah di-set lagi error di VideoCore
+  // (statusChange 'error' — upstream mati di tengah, mis. vidcache 500).
+  // playEpFor nunggu sinyal ini buat lanjut opsi/resolusi BERIKUTNYA —
+  // tanpa ini, URL yang "resolved" tapi ga bisa dimainin mentok di layar
+  // kosong tanpa pernah nyoba resolusi/server lain (Tensei Goblin ep2).
+  const playerErrRef = useRef<{ nonce: number; msg: string } | null>(null)
+  const playerReadyRef = useRef<number>(0) // nonce stream terakhir yang readyToPlay
+  const streamNonceRef = useRef(0) // di-increment tiap setStream baru dari playEp; VideoCore lapor balik pakai nonce ini
+  const [streamNonce, setStreamNonce] = useState(0) // versi state buat diteruskan ke VideoCore (ref ga trigger render)
   const [currentEpIdx, setCurrentEpIdx] = useState<number | null>(null)
   const [progressCtx, setProgressCtx] = useState<ProgressCtx | null>(null)
   const [busy, setBusy] = useState('')
@@ -733,6 +742,19 @@ function AppInner() {
         }
         throw new Error('Timeout buffering Mega stream.')
       }
+      const waitPlayerReady = async (nonce: number, timeoutMs = 20000): Promise<boolean> => {
+        // Tunggu VideoCore ngelaporin readyToPlay (atau error) buat stream
+        // nonce ini. Timeout = anggap gagal, lanjut opsi berikut.
+        const t0 = Date.now()
+        while (Date.now() - t0 < timeoutMs) {
+          if (megaAbortRef.current) return false
+          if (playerReadyRef.current >= nonce) return true
+          const e = playerErrRef.current
+          if (e && e.nonce === nonce) return false
+          await new Promise(r => setTimeout(r, 200))
+        }
+        return false
+      }
       const tryPlay = async (opts: DownloadOpt[]): Promise<boolean> => {
         for (const opt of playOrder(opts, lastResRef.current)) {
           // Warning jalan duluan pas Mega lagi dicoba (bukan nunggu menang)
@@ -744,10 +766,20 @@ function AppInner() {
             // Mega pending: stream belum siap — poll persennya dulu.
             const streamUrl = r.pending && r.sid != null ? await waitMega(r.sid) : r.stream
             if (streamUrl) {
+              const fullUrl = streamUrl.startsWith('http') ? streamUrl : (await resolveBase()) + streamUrl
+              const nonce = ++streamNonceRef.current
+              setStream(fullUrl)
+              setStreamNonce(nonce)
+              // ponytail: URL resolved ≠ bisa dimainin. Tunggu player
+              // beneran readyToPlay; error/timeout → opsi ini mati, lanjut
+              // opsi/resolusi berikutnya (playOrder urutannya).
+              if (!await waitPlayerReady(nonce)) {
+                if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
+                continue
+              }
               noteResUsed(opt.label)
               setCurRes(opt.label)
               setMegaActive(isMegaOpt(opt))
-              setStream(streamUrl.startsWith('http') ? streamUrl : (await resolveBase()) + streamUrl)
               return true
             }
           } catch {
@@ -851,15 +883,21 @@ function AppInner() {
           if (!streamUrl) { lastErr = r.error || lastErr; continue }
           const next = streamUrl.startsWith('http') ? streamUrl : (await resolveBase()) + streamUrl
           if (next === stream) return // resolusi yang sama persis — ga perlu swap
-          noteResUsed(c.label)
-          // Stream baru udah aman di tangan → baru sekarang baca posisi live.
+          // Baca posisi live DULUAN (player lama masih jalan), baru swap.
+          // playEpFor yang nunggu readyToPlay dari nonce baru — kalo stream
+          // ini mati di player, VideoCore lapor error dan seekTo ga kepakai
+          // (stream lama udah keganti sih — ponytail: swap optimistik,
+          // player error berikutnya masuk resErr buat kandidat berikutnya).
           const p = playerRef.current
           const sec = p ? p.currentTime : 0
           const playing = p ? p.playing : true
+          const nonce = ++streamNonceRef.current
+          setStreamNonce(nonce)
           setCurRes(c.label)
           setMegaActive(isMegaOpt(c))
           setSeekTo({ sec, playing, nonce: Date.now() })
           setStream(next)
+          noteResUsed(c.label)
           return
         } catch (e) {
           if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
@@ -922,12 +960,14 @@ function AppInner() {
                      onBack={goBackOrigin} />
         )}
         {view === 'player' && (
-          <PlayerView stream={stream} error={streamError} onBack={() => setView('anime')}
+          <PlayerView stream={stream} streamNonce={streamNonce} error={streamError} onBack={() => setView('anime')}
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx}
                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
                       resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr} megaActive={megaActive} megaPct={megaPct}
-                      onLoadResOpts={loadResOpts} onChangeRes={changeRes} />
+                      onLoadResOpts={loadResOpts} onChangeRes={changeRes}
+                      onPlayerReady={(n) => { playerReadyRef.current = Math.max(playerReadyRef.current, n) }}
+                      onPlayerError={(n, msg) => { playerErrRef.current = { nonce: n, msg } }} />
         )}
         {view === 'home' && <Footer onJump={label => switchTab(label === 'latest' ? 'terbaru' : label === 'season' ? 'musim' : 'beranda')} onNavigate={setView} />}
       </ScrollView>
@@ -1937,6 +1977,7 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
 
 interface PlayerViewProps {
   stream: string | null
+  streamNonce: number
   error: string | null
   onBack: () => void
   episodes: Ep[]
@@ -1957,11 +1998,13 @@ interface PlayerViewProps {
   megaPct: number | null
   onLoadResOpts: () => void
   onChangeRes: (opt: DownloadOpt) => void
+  onPlayerReady?: (nonce: number) => void
+  onPlayerError?: (nonce: number, msg: string) => void
 }
 
-function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
+function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
                       seekTo, playerRef, seekedNonceRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
-                      onLoadResOpts, onChangeRes }: PlayerViewProps) {
+                      onLoadResOpts, onChangeRes, onPlayerReady, onPlayerError }: PlayerViewProps) {
   const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
   const hasNext = currentEpIdx !== null && currentEpIdx < episodes.length - 1
@@ -2008,8 +2051,9 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
               )}
             </View>
           )
-          : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} progressCtx={progressCtx}
-                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef} />}
+          : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} streamNonce={streamNonce} progressCtx={progressCtx}
+                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
+                       onReady={onPlayerReady} onError={onPlayerError} />}
       {(loading || error) ? null : (
         <View style={s.resBar}>
           <Text style={s.resLabel}>Resolusi:</Text>
@@ -2084,12 +2128,15 @@ function PlayerView({ stream, error, onBack, episodes, currentEpIdx, onPlayEp, p
 }
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
-function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
+function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, seekedNonceRef, onReady, onError }: {
   stream: string
+  streamNonce: number
   progressCtx: ProgressCtx | null
   seekTo: { sec: number; playing: boolean; nonce: number } | null
   playerRef: RefObject<VideoPlayer | null>
   seekedNonceRef: RefObject<number>
+  onReady?: (nonce: number) => void
+  onError?: (nonce: number, msg: string) => void
 }) {
   const { s } = useTheme()
   // ponytail: di web, p.play() di setup callback itu no-op (element <video>
@@ -2135,6 +2182,11 @@ function VideoCore({ stream, progressCtx, seekTo, playerRef, seekedNonceRef }: {
       // ponytail: kalo seek ternyata > durasi stream baru (file beda potongan),
       // player nge-clamp ke akhir sendiri; ga ada fallback khusus.
       player.addListener('statusChange', payload => {
+        // Fallback chain: laporin ready/error per-nonce ke playEpFor
+        // (status 'error' = payload.error ada di web; native juga
+        // statusChange). Tanpa ini stream yang mati cuma layar kosong.
+        if (payload.status === 'readyToPlay') onReady?.(streamNonce)
+        else if (payload.status === 'error') onError?.(streamNonce, (payload as { error?: { message?: string } }).error?.message || 'player error')
         if (payload.status !== 'readyToPlay' || !seekTo) return
         if (seekedNonceRef.current === seekTo.nonce) return
         seekedNonceRef.current = seekTo.nonce

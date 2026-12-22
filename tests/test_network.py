@@ -323,3 +323,67 @@ class JobsPruneTest(unittest.TestCase):
                 server._jobs.clear()
                 server._jobs.update(old)
 
+
+class BerkasDriveDirectTest(unittest.TestCase):
+    def test_direct_mp4_redirect_returned(self):
+        # Regresi Tensei Goblin ep2 (2026-12-22): URL nimegami /download/...
+        # 302 langsung ke MP4 directdl.moldocloud.com — scrape() lama cuma
+        # nyari href /public/download/ → selalu None ("cannot resolve").
+        from vartanime.ext import berkasdrive
+        orig = berkasdrive.http_get
+        def fake_get(url, timeout=20, headers=None):
+            if 'nimegami.id' in url:
+                return ('https://directdl.moldocloud.com/download/abc', 200,
+                        {'Content-Type': 'video/mp4'}, b'')
+            return orig(url, timeout=timeout, headers=headers)
+        berkasdrive.http_get = fake_get
+        try:
+            out = berkasdrive.scrape(
+                'https://nimegami.id/x-sub-indo/download/2/720p/abc/')
+        finally:
+            berkasdrive.http_get = orig
+        self.assertTrue((out or '').startswith('https://directdl.moldocloud.com/'))
+
+    def test_interstitial_href_still_followed(self):
+        # Jalur lama tetap jalan: interstitial HTML dengan href /public/download/.
+        from vartanime.ext import berkasdrive
+        orig = berkasdrive.http_get
+        def fake_get(url, timeout=20, headers=None):
+            if '/public/download/' in url:
+                return ('https://directdl.moldocloud.com/download/final', 200,
+                        {'Content-Type': 'video/mp4'}, b'')
+            return (url, 200, {'Content-Type': 'text/html'},
+                    b'<a href="https://berkasdrive.com/public/download/uuid9">x</a>')
+        berkasdrive.http_get = fake_get
+        try:
+            out = berkasdrive.scrape('https://berkasdrive.com/hal/download/x')
+        finally:
+            berkasdrive.http_get = orig
+        self.assertEqual(out, 'https://directdl.moldocloud.com/download/final')
+
+
+class ProbePlayableTest(unittest.TestCase):
+    def test_probe_206_true(self):
+        from vartanime import server
+        class R:
+            status = 206
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        orig = server.http_stream
+        server.http_stream = lambda url, timeout=30, headers=None: R()
+        try:
+            self.assertTrue(server._probe_playable('https://pixeldrain.com/api/file/x'))
+        finally:
+            server.http_stream = orig
+
+    def test_probe_error_false(self):
+        from vartanime import server
+        def boom(url, timeout=30, headers=None):
+            raise Exception('HTTP 500')
+        orig = server.http_stream
+        server.http_stream = boom
+        try:
+            self.assertFalse(server._probe_playable('https://vidcache.net/x/video.mp4'))
+        finally:
+            server.http_stream = orig
+
