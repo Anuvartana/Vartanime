@@ -79,7 +79,7 @@ uv run python -m vartanime.app --dev    # window pywebview + debug, port 8756
 - ✅ **Resolusi terakhir diingat** — episode berikutnya mulai dari resolusi yang terakhir berhasil diputar
 - ✅ **Ganti resolusi di tengah playback** — posisi nonton tetap, server yang mati di-skip otomatis ke opsi lain
 - ✅ **Riwayat nonton** — lanjutkan dari detik terakhir, badge episode selesai (SQLite lokal di `~/.vartanime/history.db`)
-- ✅ **Multi-provider** — Otakudesu, Anoboy, Animasu, Nimegami, Oploverz lewat plugin system 🔌
+- ✅ **Multi-provider** — Otakudesu, Animasu, Oploverz, Nimegami aktif lewat plugin system 🔌 (Anoboy nonaktif sementara)
 - ✅ **Auto decrypt/resolve** — PixelDrain, Mega (AES-128 CTR pure Python), GDrive/xtwap, Blogger/googlevideo, FileDon, BerkasDrive, YourUpload
 - ✅ **Katalog & discovery** — trending/seasonal/ongoing/genre dari AniList, plus filter dewasa (adult disembunyiin, cover ecchi di-blur sampai hover)
 - ✅ **Download & cache** — job download/play-cache lewat API lokal, progress bisa dipoll di `/api/jobs`
@@ -94,7 +94,7 @@ uv run python -m vartanime.app --dev    # window pywebview + debug, port 8756
 | Provider | Link Support | Status |
 |---|---|---|
 | **Otakudesu** | Blogger (googlevideo) | ✅ Aktif |
-| **Anoboy** | GDrive / direct MP4 | ✅ Aktif |
+| **Anoboy** | — | ⏸️ Nonaktif sementara |
 | **Animasu** | Blogger, Mega, YourUpload | ✅ Aktif |
 | **Nimegami** | Mega, PixelDrain, FileDon, BerkasDrive, GDrive | ✅ Aktif |
 | **Oploverz** | FileDon, Blogger | ✅ Aktif |

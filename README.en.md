@@ -77,7 +77,7 @@ uv run python -m vartanime.app --dev    # pywebview window + debug, port 8756
 - ✅ **Last-used resolution remembered** — the next episode starts at the last resolution that played successfully
 - ✅ **Mid-play resolution switch** — playback position is preserved, dead servers are skipped automatically
 - ✅ **Watch history** — resume from the last second, completed-episode badges (local SQLite at `~/.vartanime/history.db`)
-- ✅ **Multi-provider** — Otakudesu, Anoboy, Animasu, Nimegami, Oploverz via plugin system
+- ✅ **Multi-provider** — Otakudesu, Animasu, Oploverz, Nimegami active via plugin system (Anoboy temporarily inactive)
 - ✅ **Auto decrypt/resolve** — PixelDrain, Mega (pure Python AES-128 CTR), GDrive/xtwap, Blogger/googlevideo, FileDon, BerkasDrive, YourUpload
 - ✅ **Catalog & discovery** — trending/seasonal/ongoing/genre from AniList, plus adult filtering (adult hidden, ecchi covers blurred until hover)
 - ✅ **Download & cache** — download/play-cache jobs over the local API, progress pollable at `/api/jobs`
@@ -92,7 +92,7 @@ uv run python -m vartanime.app --dev    # pywebview window + debug, port 8756
 | Provider | Link Support | Status |
 |---|---|---|
 | **Otakudesu** | Blogger (googlevideo) | ✅ Active |
-| **Anoboy** | GDrive / direct MP4 | ✅ Active |
+| **Anoboy** | — | ⏸️ Temporarily inactive |
 | **Animasu** | Blogger, Mega, YourUpload | ✅ Active |
 | **Nimegami** | Mega, PixelDrain, FileDon, BerkasDrive, GDrive | ✅ Active |
 | **Oploverz** | FileDon, Blogger | ✅ Active |
