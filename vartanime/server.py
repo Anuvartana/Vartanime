@@ -916,9 +916,11 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _static_headers(name, full_path=''):
-  # ponytail: heuristik nama — '_expo' selalu hashed; file root: hash di nama
-  # (index-<hash>.js) ATAU ekstensi font/js dianggap immutable.
-  if '_expo' in full_path or (name.count('-') and name.endswith(('.js', '.ttf', '.woff2'))):
+  # ponytail: heuristik nama — '_expo' selalu hashed; font Metro
+  # (Nama.<hash>.ttf, tanpa '-') selalu hashed per build; JS root:
+  # index-<hash>.js. index.html & favicon -> no-cache.
+  if ('_expo' in full_path or name.endswith(('.ttf', '.woff2'))
+      or (name.count('-') and name.endswith('.js'))):
     return {'Cache-Control': 'public, max-age=31536000, immutable'}
   return {'Cache-Control': 'no-cache'}
 

@@ -73,6 +73,14 @@ class StaticHeadersTest(unittest.TestCase):
         h = _static_headers('_expo/static/js/web/index-abc123.js')
         self.assertIn('immutable', h['Cache-Control'])
 
+    def test_static_headers_font_hashed(self):
+        # Font Metro: Outfit_500Medium.<hash>.ttf — count('-')=0 tapi ekstensi
+        # font + hash di nama -> harus immutable, bukan no-cache.
+        from vartanime.server import _static_headers
+        h = _static_headers('Outfit_500Medium.3af2e072a31b85b3.ttf',
+                            'assets/node_modules/@expo-google-fonts/outfit/500Medium/Outfit_500Medium.3af2e072a31b85b3.ttf')
+        self.assertIn('immutable', h['Cache-Control'])
+
 
 class PickScraperTest(unittest.TestCase):
     def test_pick_scraper_routes(self):
