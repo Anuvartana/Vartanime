@@ -1,4 +1,6 @@
+import time as _time
 import unittest
+import urllib.error
 
 from vartanime import discovery
 
@@ -145,6 +147,61 @@ class DiscoveryApplyFlagsTest(unittest.TestCase):
             discovery.lookup_flags = orig
         self.assertEqual(len(out), 1)
         self.assertNotIn('blur_cover', out[0])
+
+
+class DiscoveryRateLimitTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.sleeps = []
+        self._orig_post = discovery.http_post_json
+        self._orig_sleep = _time.sleep
+        self._orig_cooldown = getattr(discovery, '_cooldown_until', 0.0)
+        discovery._cooldown_until = 0.0
+        _time.sleep = self.sleeps.append
+
+    def tearDown(self):
+        discovery.http_post_json = self._orig_post
+        _time.sleep = self._orig_sleep
+        discovery._cooldown_until = self._orig_cooldown
+
+    def _429(self, retry_after='2'):
+        return urllib.error.HTTPError(
+            discovery.BASE + '/', 429, 'Too Many Requests',
+            {'Retry-After': retry_after}, None)
+
+    def test_get_retries_once_after_retry_after_then_succeeds(self):
+        def fake(url, payload, timeout=15):
+            self.calls.append(1)
+            if len(self.calls) == 1:
+                raise self._429()
+            return {'data': {'Page': {'media': []}}}
+        discovery.http_post_json = fake
+        self.assertEqual(discovery._get({'perPage': 1}, 1), [])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.sleeps, [2])
+
+    def test_get_second_429_raises_and_sets_cooldown(self):
+        def fake(url, payload, timeout=15):
+            self.calls.append(1)
+            raise self._429()
+        discovery.http_post_json = fake
+        with self.assertRaises(urllib.error.HTTPError):
+            discovery._get({'perPage': 1}, 1)
+        self.assertEqual(len(self.calls), 2)
+        self.assertGreater(discovery._cooldown_until, _time.monotonic())
+
+    def test_lookup_miss_cached_briefly(self):
+        # lookup_flags miss/error → None; @cached does not store None, so a
+        # miss must be negative-cached separately or every rail reload
+        # re-asks AniList for the same dead title.
+        def fake(url, payload, timeout=15):
+            self.calls.append(1)
+            return {'data': {'Page': {'media': []}}}
+        discovery.http_post_json = fake
+        discovery._LOOKUP_MISS.clear()
+        discovery.lookup_flags('Judul Tidak Ada XYZ')
+        discovery.lookup_flags('Judul Tidak Ada XYZ')
+        self.assertEqual(len(self.calls), 1)  # FAIL sebelum fix
 
 
 if __name__ == '__main__':

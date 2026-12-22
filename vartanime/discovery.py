@@ -1,9 +1,12 @@
 # AniList discovery client — replaces list_all/latest/search_anime as the
 # list source. Public GraphQL, no auth, native urllib (http_post_json),
-# 90 req/min limit → @cached TTL is enough, no throttle.
+# 90 req/min limit → @cached TTL + 429 Retry-After backoff/cooldown below.
 import json
 import random
 import re
+import sys
+import time
+import urllib.error
 
 from .plugins._base import cached, http_post_json
 
@@ -77,6 +80,43 @@ _LOOKUP_SUFFIX = re.compile(
     r'\b(?:season\s*\d+|\d+(?:st|nd|rd|th)\s*season|part\s*\d+|cour\s*\d+|'
     r'final\s*season|ova|ona|movie|special|pv)\b')
 
+# 429 handling (AniList 90 req/min): honor Retry-After once, then stop
+# hammering — set a global cooldown so the next callers fail fast / fail
+# open instead of piling more requests onto a throttled host. Positive
+# results ride the @cached TTLs above; misses get a short negative cache
+# because @cached deliberately never stores None.
+_cooldown_until = 0.0
+_COOLDOWN_FALLBACK = 60  # no/invalid Retry-After header
+_LOOKUP_MISS = {}        # title -> monotonic ts
+_LOOKUP_MISS_TTL = 300
+
+
+def _cooldown_left():
+  return max(0.0, _cooldown_until - time.monotonic())
+
+
+def _wait_hint(e, attempt):
+  # Seconds to wait before retrying a 429: Retry-After when the server
+  # sent a sane one, else exponential-ish fallback. Capped so a hostile
+  # header can't park a worker thread for minutes.
+  hdr = None
+  try:
+    hdr = e.headers.get('Retry-After') if e.headers else None
+  except Exception:
+    hdr = None
+  try:
+    wait = int(hdr)
+  except (TypeError, ValueError):
+    wait = _COOLDOWN_FALLBACK * (attempt + 1)
+  return max(1, min(wait, 120))
+
+
+def _trip_cooldown(e, attempt):
+  global _cooldown_until
+  _cooldown_until = time.monotonic() + _wait_hint(e, attempt)
+  print(f'[discovery] AniList 429 cooldown {_cooldown_until - time.monotonic():.0f}s',
+        file=sys.stderr)
+
 
 def _hide(a):
   if a.get('isAdult'):
@@ -123,14 +163,27 @@ def _norm_title(s):
 def lookup_flags(title):
   # ponytail: per-title AniList SEARCH_MATCH, token-overlap guard (>=0.8
   # seperti resolve._score) buat ngindarin match judul tetangga. Return
-  # None kalau miss/error → caller fail-open (item tetep tampil).
+  # None kalau miss/error → caller fail-open (item tetep tampil). Misses
+  # are negative-cached 300s (see _LOOKUP_MISS) so long sessions don't
+  # re-ask AniList the same dead title on every rail reload.
   if not title:
+    return None
+  ts = _LOOKUP_MISS.get(title)
+  if ts is not None and time.monotonic() - ts < _LOOKUP_MISS_TTL:
+    return None
+  if _cooldown_left() > 0:
     return None
   try:
     payload = http_post_json(f'{BASE}/', {'query': _LOOKUP_QUERY,
                                           'variables': {'search': title}})
     media = (payload.get('data') or {}).get('Page', {}).get('media') or []
+  except urllib.error.HTTPError as e:
+    if e.code == 429:
+      _trip_cooldown(e, 0)
+    _LOOKUP_MISS[title] = time.monotonic()
+    return None
   except Exception:
+    _LOOKUP_MISS[title] = time.monotonic()
     return None
   want = set(_norm_title(title).split())
   if not want:
@@ -157,6 +210,7 @@ def lookup_flags(title):
         best_f1 = f1
         best = m
   if best is None or best_f1 < _LOOKUP_MIN:
+    _LOOKUP_MISS[title] = time.monotonic()
     return None
   return {'hide': _hide(best), 'blur': _blur_cover(best)}
 
@@ -212,19 +266,33 @@ def _items(media_list, take=24):
 
 def _get(variables, take=24):
   # AniList intermittent 5xx/gateway → retry 1x (empty results aren't cached,
-  # so transient errors don't stick; one retry covers web + RN).
+  # so transient errors don't stick; one retry covers web + RN). A 429 is
+  # different: wait out Retry-After once, and if the server still says no,
+  # trip a global cooldown (later calls raise immediately instead of
+  # burning quota) and re-raise so the caller surfaces it.
   # Overfetch +25 (cap 50) so filtering adult/hentai out in _items doesn't
   # shrink grids/search below the requested count.
-  import time
   _per = int(variables.get('perPage', take))
   variables = {**variables, 'perPage': min(50, _per + 25)}
   last = None
   for attempt in range(2):
+    if _cooldown_left() > 0:
+      raise urllib.error.HTTPError(
+          f'{BASE}/', 429, 'Too Many Requests (AniList cooldown)', None, None)
     try:
       payload = http_post_json(f'{BASE}/', {'query': _QUERY, 'variables': variables})
       if 'data' not in payload:
         raise RuntimeError(f'AniList error: {payload.get("errors") or payload}')
       return _items(payload['data'].get('Page', {}).get('media'), take)
+    except urllib.error.HTTPError as e:
+      last = e
+      if e.code == 429:
+        if attempt == 0:
+          time.sleep(_wait_hint(e, attempt))
+          continue
+        _trip_cooldown(e, attempt)
+      elif attempt == 0:
+        time.sleep(0.8)
     except Exception as e:
       last = e
       if attempt == 0:
