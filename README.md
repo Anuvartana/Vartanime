@@ -13,6 +13,7 @@
     <a href="#-cara-pakai-dev">Cara Pakai</a> •
     <a href="#-fitur">Fitur</a> •
     <a href="#-provider">Provider</a> •
+    <a href="#-build">Build</a> •
     <a href="#-struktur-project">Struktur</a>
   </p>
 </div>
@@ -35,8 +36,9 @@
 ## 🏗️ Arsitektur
 
 - `app/` — app **Expo (React Native + web)**. Satu-satunya UI, buat mobile dan web.
-- `vartanime/` — **backend Python**: scraper provider, resolver link, download helper, dan HTTP JSON API di `127.0.0.1:8756` (server ini juga nyajiin build web `app/dist`).
+- `vartanime/` — **backend Python**: scraper provider, resolver link, download helper, watch history (SQLite), dan HTTP JSON API di `127.0.0.1:8756` (server ini juga nyajiin build web `app/dist`).
 - Di Android, backend dibundle in-process lewat Chaquopy (native UI <-> `http://127.0.0.1:8756`).
+- Di Windows desktop, `vartanime/app.py` nyalain backend lokal yang sama lalu buka di window **pywebview** (WebView2 dicek + diinstall otomatis kalo belum ada) — dibuild jadi `Vartanime.exe` lewat PyInstaller.
 
 ---
 
@@ -62,19 +64,27 @@ npx expo start           # a = emulator Android, w = web, scan QR = HP
 
 - **Web desktop** — build dulu dengan `npx expo export --platform web`, terus buka `http://127.0.0.1:8756` (backend nyajiin `app/dist`).
 - **HP fisik / Expo Go** — set `EXPO_PUBLIC_API_URL=http://<IP-LAN-host>:8756 npx expo start` (detail di [`app/README.md`](app/README.md)).
-- **Android build** — `npx expo run:android` (dev build) atau EAS Build (release).
+- **Android build** — `npx expo run:android` (dev build, butuh Metro jalan) atau EAS Build (release).
+
+```bash
+# 3. (opsional) Desktop GUI tanpa build EXE
+uv run python -m vartanime.app --dev    # window pywebview + debug, port 8756
+```
 
 ---
 
 ## 🧩 Fitur
 
-- ✅ **Search & stream in-app** — cari anime, pilih episode, langsung putar
-- ✅ **Riwayat nonton** — lanjutkan dari detik terakhir, badge episode selesai (SQLite lokal)
-- ✅ **Multi-provider** — Otakudesu + Anoboy lewat plugin system 🔌
-- ✅ **Auto decrypt** — PixelDrain, Mega (AES-128 CTR pure Python), GDrive/xtwap resolver
-- ✅ **Katalog & discovery** — trending/seasonal/ongoing/genre dari AniList
+- ✅ **Search & stream in-app** — cari anime, pilih episode, langsung putar (auto-play, tanpa picker server/resolusi)
+- ✅ **Resolusi terakhir diingat** — episode berikutnya mulai dari resolusi yang terakhir berhasil diputar
+- ✅ **Ganti resolusi di tengah playback** — posisi nonton tetap, server yang mati di-skip otomatis ke opsi lain
+- ✅ **Riwayat nonton** — lanjutkan dari detik terakhir, badge episode selesai (SQLite lokal di `~/.vartanime/history.db`)
+- ✅ **Multi-provider** — Otakudesu, Anoboy, Animasu, Nimegami, Oploverz lewat plugin system 🔌
+- ✅ **Auto decrypt/resolve** — PixelDrain, Mega (AES-128 CTR pure Python), GDrive/xtwap, Blogger/googlevideo, FileDon, BerkasDrive, YourUpload
+- ✅ **Katalog & discovery** — trending/seasonal/ongoing/genre dari AniList, plus filter dewasa (adult disembunyiin, cover ecchi di-blur sampai hover)
+- ✅ **Download & cache** — job download/play-cache lewat API lokal, progress bisa dipoll di `/api/jobs`
 - ✅ **Backend lokal** — semua request ke `127.0.0.1:8756`, nggak butuh server luar
-- ✅ **Satu UI, semua platform** — Android, iOS, web (Expo)
+- ✅ **Satu UI, semua platform** — Android, iOS, web, dan desktop Windows (EXE/pywebview) dari satu codebase Expo 🐍
 - ✅ **Tanpa build tools** — nggak perlu Visual C++
 
 ---
@@ -83,8 +93,23 @@ npx expo start           # a = emulator Android, w = web, scan QR = HP
 
 | Provider | Link Support | Status |
 |---|---|---|
-| **Otakudesu** | PixelDrain, Mega | ✅ Aktif |
-| **Anoboy** | PixelDrain | ✅ Aktif |
+| **Otakudesu** | Blogger (googlevideo) | ✅ Aktif |
+| **Anoboy** | GDrive / direct MP4 | ✅ Aktif |
+| **Animasu** | Blogger, Mega, YourUpload | ✅ Aktif |
+| **Nimegami** | Mega, PixelDrain, FileDon, BerkasDrive, GDrive | ✅ Aktif |
+| **Oploverz** | FileDon, Blogger | ✅ Aktif |
+
+---
+
+## 🛠️ Build
+
+| Target | Cara | Output |
+|---|---|---|
+| 🌐 Web | `cd app && npx expo export --platform web` | `app/dist` (diserve backend) |
+| 🖥️ Windows EXE | `uv sync` lalu `uv run python build_exe.py` | `dist/Vartanime.exe` (PyInstaller onefile + pywebview) |
+| 🤖 Android APK | `cd app/android && ./gradlew :app:assembleRelease` | `app-release.apk` (standalone, bundle JS ikut ke-embed) |
+
+> Catatan: versi di semua target disamain di **1.0.0** — `pyproject.toml`, `app/app.json`, `app/package.json`, `app/android/app/build.gradle`, dan `version_info.txt` (metadata EXE) harus kompak dalam satu commit kalo mau bump. Build Android lewat Chaquopy butuh **Python 3.13** buat `CHAQUOPY_PYTHON`.
 
 ---
 
@@ -98,13 +123,18 @@ Vartanime/
 │   └── android/              # project Android (Chaquopy bundle backend)
 ├── 📁 vartanime/             # Backend Python
 │   ├── __main__.py           # `python -m vartanime` (API + web, port 8756)
+│   ├── app.py                # GUI pywebview buat desktop EXE (--dev / --headless)
 │   ├── server.py             # HTTP JSON API + static app/dist
 │   ├── discovery.py          # katalog & discovery (AniList GraphQL)
 │   ├── resolve.py            # cocokin judul anime → provider
 │   ├── downloads.py          # helper download Mega / PixelDrain
+│   ├── history.py            # watch history SQLite (resume, badge, continue)
 │   ├── ui.py                 # log console polos
-│   ├── 📁 ext/               # megaNZ.py, gdrive.py, pdrain.py
-│   └── 📁 plugins/           # otakudesu.py, anoboy.py, _base.py
+│   ├── 📁 ext/               # megaNZ.py, gdrive.py, pdrain.py, blogger.py, filedon.py, berkasdrive.py, yourupload.py
+│   └── 📁 plugins/           # otakudesu.py, anoboy.py, animasu.py, nimegami.py, oploverz.py, _base.py
+├── 📁 tests/                 # test_discovery.py, test_history.py (pytest)
+├── 📄 build_exe.py           # build Vartanime.exe (PyInstaller)
+├── 📄 version_info.txt       # metadata versi EXE
 ├── 📄 pyproject.toml         # Package config backend
 ├── 📄 README.md              # Ini dia 😄
 └── 📄 README.en.md           # English
