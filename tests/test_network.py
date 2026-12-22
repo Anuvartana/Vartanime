@@ -60,6 +60,20 @@ class FaststartProbeTest(unittest.TestCase):
         self.assertFalse(_is_faststart(head))
 
 
+class StaticHeadersTest(unittest.TestCase):
+    def test_static_cache_headers(self):
+        from vartanime.server import _static_headers
+        h = _static_headers('index-abc123.js')
+        self.assertIn('immutable', h['Cache-Control'])
+        h2 = _static_headers('index.html')
+        self.assertEqual(h2['Cache-Control'], 'no-cache')
+
+    def test_static_headers_expo_path(self):
+        from vartanime.server import _static_headers
+        h = _static_headers('_expo/static/js/web/index-abc123.js')
+        self.assertIn('immutable', h['Cache-Control'])
+
+
 class JobsPruneTest(unittest.TestCase):
     def test_jobs_pruned_to_recent(self):
         from vartanime import server

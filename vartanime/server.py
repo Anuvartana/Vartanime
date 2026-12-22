@@ -1,4 +1,5 @@
 # HTTP JSON API + static hosting for the React GUI. Stdlib only.
+import gzip as _gzip
 import hashlib
 import glob
 import importlib
@@ -897,13 +898,53 @@ class _Handler(BaseHTTPRequestHandler):
     ctype, _ = mimetypes.guess_type(fp)
     if not ctype or '\r' in ctype or '\n' in ctype:
       ctype = 'application/octet-stream'
-    with open(fp, 'rb') as f:
-      data = f.read()
+    st = os.stat(fp)
+    etag = f'"{st.st_mtime_ns}-{st.st_size}"'
+    if self.headers.get('If-None-Match') == etag:
+      self.send_response(304)
+      self.send_header('ETag', etag)
+      for k, v in _static_headers(os.path.basename(fp), path).items():
+        self.send_header(k, v)
+      self.end_headers()
+      return
+    use_gzip = 'gzip' in self.headers.get('Accept-Encoding', '')
+    data = _gzip_cached(fp, use_gzip)
     self.send_response(200)
     self.send_header('Content-Type', ctype)
     self.send_header('Content-Length', str(len(data)))
+    self.send_header('ETag', etag)
+    for k, v in _static_headers(os.path.basename(fp), path).items():
+      self.send_header(k, v)
+    if use_gzip and fp.endswith(('.js', '.html', '.json', '.css', '.svg', '.txt')):
+      self.send_header('Content-Encoding', 'gzip')
     self.end_headers()
     self.wfile.write(data)
+
+
+def _static_headers(name, full_path=''):
+  # ponytail: heuristik nama — '_expo' selalu hashed; file root: hash di nama
+  # (index-<hash>.js) ATAU ekstensi font/js dianggap immutable.
+  if '_expo' in full_path or (name.count('-') and name.endswith(('.js', '.ttf', '.woff2'))):
+    return {'Cache-Control': 'public, max-age=31536000, immutable'}
+  return {'Cache-Control': 'no-cache'}
+
+
+_GZIP_CACHE = {}  # (path, want_gzip) -> (mtime_ns, size, bytes)
+
+def _gzip_cached(fp, want_gzip):
+  st = os.stat(fp)
+  key = (fp, want_gzip)
+  hit = _GZIP_CACHE.get(key)
+  if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+    return hit[2]
+  with open(fp, 'rb') as f:
+    raw = f.read()
+  if want_gzip and fp.endswith(('.js', '.html', '.json', '.css', '.svg', '.txt')):
+    data = _gzip.compress(raw, 6)
+  else:
+    data = raw
+  _GZIP_CACHE[key] = (st.st_mtime_ns, st.st_size, data)
+  return data
 
 
 def start_server(port=0, static_dir=None):
