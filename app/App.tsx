@@ -330,17 +330,23 @@ function AppInner() {
   }
 
   // Cek satu provider tanpa efek samping (pemenang baru di-set setelah race):
-  // info + episodes paralel, lalu probe satu episode biar halaman hidup yang
-  // sumbernya mati nggak dianggap menang. episodes tetap dibalikin walau
-  // probe downloads-nya kosong — dipakai buat `sources`, biar provider itu
-  // tetap ikut di-scrape pas episode dipilih (bukan cuma yang menang probe).
+  // info + episodes paralel; probe downloads episode pertama dimulai begitu
+  // episodes balik (nggak nunggu info) — biar halaman hidup yang sumbernya
+  // mati nggak dianggap menang, tanpa nambah leg serial penuh. episodes
+  // tetap dibalikin walau probe downloads-nya kosong — dipakai buat
+  // `sources`, biar provider itu tetap ikut di-scrape pas episode dipilih
+  // (bukan cuma yang menang probe).
   const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> & { alive: boolean } | null> => {
     try {
-      const [info, eps] = await Promise.all([api.info(url, prov), api.episodes(url, prov)])
+      const infoP = api.info(url, prov)
+      const epsP = api.episodes(url, prov)
+      const dlP = epsP.then(eps => {
+        const ep = (eps.episodes || [])[0]
+        return ep ? api.downloads(ep.url, prov).catch(() => ({ options: [] as DownloadOpt[] })) : { options: [] as DownloadOpt[] }
+      }).catch(() => ({ options: [] as DownloadOpt[] }))
+      const [info, eps, res] = await Promise.all([infoP, epsP, dlP])
       const list = eps.episodes || []
-      const ep = list[0]
-      if (!ep) return null
-      const res = await api.downloads(ep.url, prov).catch(() => ({ options: [] as DownloadOpt[] }))
+      if (!list[0]) return null
       return { provider: prov, url, info: info.info, episodes: list, alive: !!res.options?.length }
     } catch { return null }  // provider mati -> bukan pemenang
   }
@@ -452,21 +458,33 @@ function AppInner() {
       }
       const win = winRaw?.alive ? winRaw : null
       if (win) {
-        // Tunggu semua probe kelar lalu rakit sources dari episodes mereka
-        // (yang hidup maupun yang probe-nya kosong) — pemenang di depan.
-        const settled = await Promise.allSettled(runs.map(r => r.p))
-        const filled: SourceEps[] = []
-        for (const r of settled) {
-          if (r.status === 'fulfilled' && r.value?.episodes?.length) {
-            filled.push({ prov: r.value.provider, url: r.value.url, eps: r.value.episodes })
-          }
-        }
-        const ordered = [
-          { prov: win.provider, url: win.url, eps: win.episodes },
-          ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
-        ]
+        // Buka halaman SEKARANG pakai pemenang — jangan tunggu SEMUA probe
+        // selesai (dulu: Promise.allSettled semua runs → provider paling
+        // lambat nentukin, oploverz 37s bikin loading gantung). Probe lain
+        // yang masih jalan nyusul di background jadi `sources` lewat
+        // enrichPromiseRef (pola enrichSources): pas episode dipilih,
+        // ensureSources nunggu in-flight max 8s, jadi klik cepat tetap ikut
+        // semua plugin. Probe yang sudah selesai duluan ikut langsung.
         const { alive: _a, ...winRest } = win
-        openAnime(item, { ...winRest, sources: ordered.length > 1 ? ordered : undefined })
+        const enrichFromProbes = (async (): Promise<SourceEps[] | null> => {
+          const settled = await Promise.allSettled(runs.map(r => r.p))
+          const filled: SourceEps[] = []
+          for (const r of settled) {
+            if (r.status === 'fulfilled' && r.value?.episodes?.length) {
+              filled.push({ prov: r.value.provider, url: r.value.url, eps: r.value.episodes })
+            }
+          }
+          const ordered = [
+            { prov: win.provider, url: win.url, eps: win.episodes },
+            ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
+          ]
+          return ordered.length > 1 ? ordered : null
+        })()
+        enrichPromiseRef.current = enrichFromProbes
+        enrichFromProbes.then(full => {
+          if (full) setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider && !prev.sources?.length ? { ...prev, sources: full } : prev)
+        }).catch(() => {}).finally(() => { if (enrichPromiseRef.current === enrichFromProbes) enrichPromiseRef.current = null })
+        openAnime(item, winRest)
         return
       }
       // Sumber hasil resolve semuanya tanpa server aktif: minta daftar kandidat

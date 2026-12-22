@@ -179,27 +179,29 @@ def info(url):
 def episodes(url):
   # The SSR detail page only renders the newest 50 episodes (+ ep 1) — the
   # full list lives behind the API: /api/series/<slug>/episodes?page=N
-  # (10/page, meta.lastPage; newest-first). Fallback: SSR anchors when the
-  # API walk fails or the slug can't be derived. Movies have no episodes —
-  # downloads() on the movie URL itself carries the mirrors.
+  # (10/page, meta.lastPage; newest-first). per_page is IGNORED by the API
+  # (verified live: always 10/page) → fetch page 1 for lastPage, then the
+  # rest in parallel (8 workers): One Piece = 118 pages serial ≈ 37s,
+  # parallel ≈ 5s. Movies have no episodes — downloads() on the movie URL
+  # itself carries the mirrors.
   slug = url.rstrip('/').split('/')[-1]
   eps, seen = [], set()
   try:
-    page = 1
-    while page <= 300:  # 3000 episodes — ponytail cap; API total is 1180
-      payload = _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page={page}')
-      rows = payload.get('data') or []
-      for ep in rows:
+    first = _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page=1')
+    last = int((first.get('meta') or {}).get('lastPage') or 1)
+    import concurrent.futures
+    def _page(p):
+      return first if p == 1 else _api(f'/api/series/{urllib.parse.quote(slug)}/episodes?page={p}')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+      pages = list(ex.map(_page, range(1, min(last, 300) + 1)))
+    for payload in pages:
+      for ep in payload.get('data') or []:
         num = str(ep.get('episodeNumber') or '').strip()
         if not num or num in seen:
           continue
         seen.add(num)
         eps.append({'title': f'Episode {num}',
                     'url': _series_url(slug) + f'/episode/{num}'})
-      meta = payload.get('meta') or {}
-      if page >= int(meta.get('lastPage') or page):
-        break
-      page += 1
   except Exception:
     pass
   if len(eps) >= 2:
