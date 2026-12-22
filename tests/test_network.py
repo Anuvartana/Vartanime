@@ -98,6 +98,19 @@ class PickScraperTest(unittest.TestCase):
         # label mega menang walau URL bukan mega (jalur _play/_play_cache_worker)
         self.assertEqual(pick_scraper('https://link.desustream.com/?id=1', '[720p] Mega 1')[0], 'mega')
 
+    def test_play_mega_substring_loses_to_specific_host(self):
+        # Regresi smoke 2026-12-22: URL nimegami mengandung substring "mega"
+        # (ni-mega-mi) — di _play lama cek berkasdrive/blogger DULU, mega
+        # belakangan. _play harus pertahankan urutan itu.
+        from vartanime.server import _play_host_first
+        self.assertEqual(
+            _play_host_first('https://nimegami.id/one-piece/download/1/720p/x/', '[720p] BerkasDrive 1'),
+            'berkasdrive')
+        self.assertEqual(
+            _play_host_first('https://mega.nz/file/x#k', '[720p] Mega 1'), 'mega')
+        self.assertEqual(
+            _play_host_first('https://www.blogger.com/video.g?t=x', '[720p] Blogger 1'), 'blogger')
+
 
 class CacheBoundTest(unittest.TestCase):
     def test_cached_evicts_oldest(self):

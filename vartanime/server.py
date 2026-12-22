@@ -205,6 +205,31 @@ def _probe_faststart(direct_url):
     return False, 0
 
 
+def _play_host_first(server_url, label):
+  # Urutan historis _play (pra-refactor): host spesifik DULU, mega-substring
+  # belakangan. Penting: URL nimegami mengandung substring "mega"
+  # (ni-mega-mi) — kalau mega dicek duluan, opsi BerkasDrive nimegami
+  # salah-route ke mega stream (regresi ketahuan smoke 2026-12-22).
+  # Mega di sini HANYA dari substring 'mega' langsung di label/URL —
+  # _is_mega_link (redirect desustream) SENGAJA tidak dipakai: opsi non-Mega
+  # yang redirect ke Mega harus error eksplisit, bukan fallback diam-diam.
+  low = (label or '').lower()
+  url_low = (server_url or '').lower()
+  if 'blogger' in low or 'blogger.com/video.g' in url_low:
+    return 'blogger'
+  if 'yourupload' in low or 'yourupload.com' in url_low:
+    return 'yourupload'
+  if 'filedon' in low or 'filedon.co' in url_low:
+    return 'filedon'
+  if 'berkasdrive' in low or 'berkasdrive' in url_low or ('/download/' in url_low and 'nimegami' in url_low):
+    return 'berkasdrive'
+  if 'mega' in low or 'mega' in url_low:
+    return 'mega'
+  if 'gdrive' in low or 'gdriveplayer' in url_low or 'drive.google.com' in url_low or 'xtwap' in url_low or 'gdplayer' in url_low:
+    return 'gdrive'
+  return 'pdrain'
+
+
 def _play_direct_url(server_url, label):
   # Resolve server_url → direct file URL via scraper yang sama kayak _play.
   # Return None kalo nggak ke-resolve / jalur Mega (Mega nggak punya direct
@@ -607,22 +632,24 @@ class _Handler(BaseHTTPRequestHandler):
     try:
       url = body.get('server_url', '')
       raw_label = body.get('label', '')
-      # Routing satu tempat (pick_scraper). Mega di _play HANYA dari label/URL
-      # yang mengandung 'mega' langsung — _is_mega_link (redirect desustream)
-      # SENGAJA tidak dipakai di sini: opsi non-Mega yang redirect ke Mega
-      # harus error eksplisit, bukan fallback diam-diam ke mega stream
-      # (download full-file rakus + buffering lama, frontend ga tau harus
-      # warning). tryPlay lanjut ke opsi berikut.
-      low = raw_label.lower()
-      url_low = url.lower()
-      if 'mega' in low or 'mega' in url_low:
-        return self._play_mega_stream(url)
-      kind, scraper = pick_scraper(url, raw_label)
-      # pick_scraper bisa balas 'mega' dari redirect desustream — untuk _play
-      # itu diperlakukan sebagai pdrain gagal-resolve (aturan di atas), jadi
-      # jalur mega dari pick_scraper TIDAK pernah dieksekusi di sini.
+      # Urutan historis _play dipertahankan via _play_host_first: host
+      # spesifik dulu, mega-substring belakangan (URL nimegami mengandung
+      # "mega"!). Scraper-nya diambil dari pick_scraper (satu tabel routing);
+      # khusus mega, _play pakai _play_mega_stream langsung.
+      kind = _play_host_first(url, raw_label)
       if kind == 'mega':
-        kind, scraper = 'pdrain', pdrain.scrape
+        return self._play_mega_stream(url)
+      # Scraper dari mapping kind _play_host_first — BUKAN pick_scraper:
+      # pick_scraper mega-first ('mega' in url kena "nimegami") akan
+      # menimpa kind berkasdrive di sini. Urutan _play memang beda historis
+      # dari jalur download; mapping ini mempertahankannya persis.
+      scraper = {
+        'blogger': lambda u: blogger.scrape(u, _quality_of(raw_label)),
+        'yourupload': yourupload.scrape,
+        'filedon': filedon.scrape,
+        'berkasdrive': berkasdrive.scrape,
+        'gdrive': gdrive.scrape,
+      }.get(kind, pdrain.scrape)
       target = scraper(url)
       if target:
         return self._json(200, {'stream': '/api/stream?url=' + quote(target, safe='')})
