@@ -40,11 +40,31 @@ class DiscoveryItemsTest(unittest.TestCase):
         items = discovery._items([self._a(genres=['Hentai'])], take=24)
         self.assertEqual(items, [])
 
-    def test_adult_sexual_tag_hidden_outright(self):
+    def test_adult_sexual_tag_high_rank_hidden_outright(self):
         items = discovery._items([self._a(tags=[
-            {'name': 'Tentacles', 'category': 'Sexual Content', 'isAdult': True},
+            {'name': 'Defloration', 'category': 'Sexual Content',
+             'isAdult': True, 'rank': 91},
         ])], take=24)
         self.assertEqual(items, [])
+
+    def test_adult_sexual_tag_mid_rank_kept_but_blurred(self):
+        # Ecchi TV stray tags (Dark Summoner Hypersexuality 77, Prison
+        # School Femdom 85) must not vanish — kept, cover blurred.
+        items = discovery._items([self._a(tags=[
+            {'name': 'Hypersexuality', 'category': 'Sexual Content',
+             'isAdult': True, 'rank': 77},
+        ])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]['blur_cover'])
+
+    def test_adult_sexual_tag_low_rank_ignored(self):
+        # Below the blur gate a stray tag (Tentacles 20) does nothing.
+        items = discovery._items([self._a(tags=[
+            {'name': 'Tentacles', 'category': 'Sexual Content',
+             'isAdult': True, 'rank': 20},
+        ])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]['blur_cover'])
 
     def test_ecchi_genre_kept_but_blurred(self):
         items = discovery._items(
@@ -52,12 +72,23 @@ class DiscoveryItemsTest(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]['blur_cover'])
 
-    def test_nudity_tag_kept_but_blurred(self):
+    def test_nudity_tag_high_rank_blurred(self):
         items = discovery._items([self._a(tags=[
-            {'name': 'Nudity', 'category': 'Cast-Traits', 'isAdult': False},
+            {'name': 'Nudity', 'category': 'Cast-Traits', 'isAdult': False,
+             'rank': 95},
         ])], take=24)
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]['blur_cover'])
+
+    def test_nudity_tag_low_rank_not_blurred(self):
+        # Bare tag presence used to blur normal covers (Vinland Saga
+        # rank 26, AoT 20) — below the rank gate it must not.
+        items = discovery._items([self._a(tags=[
+            {'name': 'Nudity', 'category': 'Cast-Traits', 'isAdult': False,
+             'rank': 26},
+        ])], take=24)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]['blur_cover'])
 
     def test_clean_item_not_blurred(self):
         items = discovery._items([self._a()], take=24)

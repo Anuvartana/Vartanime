@@ -24,7 +24,7 @@ _QUERY = '''query ($page: Int, $perPage: Int, $search: String, $season: MediaSea
       coverImage { large extraLarge }
       description
       genres
-      tags { name category isAdult }
+      tags { name category isAdult rank }
       averageScore
       startDate { year }
     }
@@ -41,10 +41,22 @@ _DESC_CAP = 400
 # suggestive but AniList doesn't flag adult (verified live: DxD, To Love-Ru,
 # Prison School all isAdult=false yet carry Ecchi genre + Nudity tag rank
 # 80-97). Two tiers in _items:
-#   - hide outright: isAdult, genre Hentai, or any adult-flagged Sexual
-#     Content tag — never surface.
-#   - blur_cover: genre Ecchi or tag Nudity (AniList's own tag, not flagged
-#     adult) — item stays, frontend blurs the cover until hover.
+#   - hide outright: isAdult, genre Hentai, or an adult-flagged Sexual
+#     Content tag at rank >= _HIDE_MIN_RANK — never surface.
+#   - blur_cover: genre Ecchi, a high-rank Nudity tag, or an adult-flagged
+#     Sexual Content tag at rank >= _BLUR_TAG_RANK — item stays, frontend
+#     blurs the cover until hover. Both gates are rank-based, not bare
+#     presence: the Nudity tag sits on plenty of normal covers (Vinland
+#     Saga rank 26, AoT 20 — one fanservice scene is enough), and ecchi TV
+#     carries stray adult tags (measured live 2026-12-22: Dark Summoner to
+#     Dekiteiru Hypersexuality 77, Prison School Femdom 85) while real
+#     hentai stacks isAdult + Hentai genre + tags at rank 91-97. So the
+#     hide gate sits at 90 (below it: safety net only, the top signals
+#     stay redundant) and survivors with a >=70 adult tag blur instead of
+#     vanishing — Dark Summoner/Prison School stay listed, cover blurred.
+_BLUR_MIN_RANK = 80
+_BLUR_TAG_RANK = 70
+_HIDE_MIN_RANK = 90
 _BLOCK_GENRES = {'Hentai'}
 _BLUR_GENRES = {'Ecchi'}
 _BLUR_TAGS = {'Nudity'}
@@ -65,13 +77,18 @@ def _hide(a):
   if _BLOCK_GENRES & set(a.get('genres') or []):
     return True
   return any(t.get('category') == 'Sexual Content' and t.get('isAdult')
+             and (t.get('rank') or 0) >= _HIDE_MIN_RANK
              for t in a.get('tags') or [])
 
 
 def _blur_cover(a):
   if _BLUR_GENRES & set(a.get('genres') or []):
     return True
-  return any(t.get('name') in _BLUR_TAGS for t in a.get('tags') or [])
+  return any(
+      (t.get('name') in _BLUR_TAGS and (t.get('rank') or 0) >= _BLUR_MIN_RANK)
+      or (t.get('category') == 'Sexual Content' and t.get('isAdult')
+          and (t.get('rank') or 0) >= _BLUR_TAG_RANK)
+      for t in a.get('tags') or [])
 
 
 _LOOKUP_QUERY = '''query ($search: String) {
@@ -81,7 +98,7 @@ _LOOKUP_QUERY = '''query ($search: String) {
       isAdult
       title { romaji english }
       genres
-      tags { name category isAdult }
+      tags { name category isAdult rank }
     }
   }
 }'''

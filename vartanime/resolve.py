@@ -191,6 +191,9 @@ def resolve(plugin_list, title, min_score=0.45):
   # for every match; empty when nothing matches.
   # ponytail: prefix versi di key cache → hasil lama (dari scorer/ladder yang
   # lebih lemah) diabaikan, nggak perlu migrasi map.json.
+  # Empty results are NOT cached: a miss caused by a transient provider
+  # outage (or a scorer miss before a fix lands) would otherwise stick
+  # forever — the title keeps resolving to {} until _MAP_VER is bumped.
   key = _MAP_VER + title
   if key in _map:
     return _map[key]
@@ -200,8 +203,9 @@ def resolve(plugin_list, title, min_score=0.45):
     best = (results.get(name) or ([], None))[1]
     if best:
       out[name] = best['url']
-  _map[key] = out
-  _save()
+  if out:
+    _map[key] = out
+    _save()
   return out
 
 
