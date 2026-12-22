@@ -175,16 +175,35 @@ class DiscoveryRateLimitTest(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self.sleeps = []
-        self._orig_post = discovery.http_post_json
+        self._orig_post = discovery.http_post_json_with_headers
         self._orig_sleep = _time.sleep
         self._orig_cooldown = getattr(discovery, '_cooldown_until', 0.0)
+        self._orig_remaining = getattr(discovery, '_rl_remaining', None)
+        self._orig_reset = getattr(discovery, '_rl_reset_at', 0.0)
         discovery._cooldown_until = 0.0
+        discovery._rl_remaining = None
+        discovery._rl_reset_at = 0.0
+        discovery._LOOKUP_MISS.clear()
         _time.sleep = self.sleeps.append
 
     def tearDown(self):
-        discovery.http_post_json = self._orig_post
+        discovery.http_post_json_with_headers = self._orig_post
         _time.sleep = self._orig_sleep
         discovery._cooldown_until = self._orig_cooldown
+        discovery._rl_remaining = self._orig_remaining
+        discovery._rl_reset_at = self._orig_reset
+        discovery._LOOKUP_MISS.clear()
+
+    def _headers(self, remaining='29', reset='9999999999', limit='30'):
+        import email.message
+        h = email.message.Message()
+        if remaining is not None:
+            h['X-RateLimit-Remaining'] = remaining
+        if reset is not None:
+            h['X-RateLimit-Reset'] = reset
+        if limit is not None:
+            h['X-RateLimit-Limit'] = limit
+        return h
 
     def _429(self, retry_after='2'):
         return urllib.error.HTTPError(
@@ -196,8 +215,8 @@ class DiscoveryRateLimitTest(unittest.TestCase):
             self.calls.append(1)
             if len(self.calls) == 1:
                 raise self._429()
-            return {'data': {'Page': {'media': []}}}
-        discovery.http_post_json = fake
+            return {'data': {'Page': {'media': []}}}, self._headers()
+        discovery.http_post_json_with_headers = fake
         self.assertEqual(discovery._get({'perPage': 1}, 1), [])
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.sleeps, [2])
@@ -206,7 +225,7 @@ class DiscoveryRateLimitTest(unittest.TestCase):
         def fake(url, payload, timeout=15):
             self.calls.append(1)
             raise self._429()
-        discovery.http_post_json = fake
+        discovery.http_post_json_with_headers = fake
         with self.assertRaises(urllib.error.HTTPError):
             discovery._get({'perPage': 1}, 1)
         self.assertEqual(len(self.calls), 2)
@@ -218,12 +237,117 @@ class DiscoveryRateLimitTest(unittest.TestCase):
         # re-asks AniList for the same dead title.
         def fake(url, payload, timeout=15):
             self.calls.append(1)
-            return {'data': {'Page': {'media': []}}}
-        discovery.http_post_json = fake
+            return {'data': {'Page': {'media': []}}}, self._headers()
+        discovery.http_post_json_with_headers = fake
         discovery._LOOKUP_MISS.clear()
         discovery.lookup_flags('Judul Tidak Ada XYZ')
         discovery.lookup_flags('Judul Tidak Ada XYZ')
         self.assertEqual(len(self.calls), 1)  # FAIL sebelum fix
+
+    def test_acquire_blocks_when_remaining_zero_and_reset_future(self):
+        # Header snapshot says window exhausted until far future → no
+        # network call may fire (proactive throttle, fix #1).
+        discovery._rl_remaining = 0
+        discovery._rl_reset_at = _time.monotonic() + 9999
+        def fake(url, payload, timeout=15):
+            self.calls.append(1)
+            return {'data': {'Page': {'media': []}}}, self._headers()
+        discovery.http_post_json_with_headers = fake
+        self.assertFalse(discovery._acquire())
+        self.assertEqual(self.calls, [])
+        # _post surfaces it as the usual 429 without touching network.
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            discovery._post(discovery._QUERY, {})
+        self.assertEqual(cm.exception.code, 429)
+        self.assertEqual(self.calls, [])
+
+    def test_note_headers_seeds_snapshot(self):
+        import email.message
+        h = email.message.Message()
+        h['X-RateLimit-Remaining'] = '7'
+        h['X-RateLimit-Limit'] = '30'
+        h['X-RateLimit-Reset'] = str(int(_time.time()) + 42)
+        discovery._note_headers(h)
+        self.assertEqual(discovery._rl_remaining, 7)
+        self.assertEqual(discovery._rl_limit, 30)
+        self.assertGreater(discovery._rl_reset_at, _time.monotonic())
+
+    def test_apply_flags_budget_caps_fresh_lookups(self):
+        # Rail of 24 fresh titles: only _LOOKUP_BUDGET AniList asks may
+        # fire; the rest fail open unflagged (fix #1 budget).
+        def fake(url, payload, timeout=15):
+            self.calls.append(payload)
+            return {'data': {'Page': {'media': []}}}, self._headers()
+        discovery.http_post_json_with_headers = fake
+        discovery._LOOKUP_MISS.clear()
+        items = [{'title': f'Judul Fresh {i}'} for i in range(24)]
+        out = discovery.apply_nsfw_flags(items)
+        self.assertEqual(len(self.calls), discovery._LOOKUP_BUDGET)
+        self.assertEqual(len(out), 24)  # fail-open: everything passes
+
+    def test_lookup_429_does_not_poison_miss_cache(self):
+        # A throttled lookup never asked AniList → title must be retried
+        # next reload, not miss-cached for an hour.
+        def fake(url, payload, timeout=15):
+            self.calls.append(1)
+            raise self._429()
+        discovery.http_post_json_with_headers = fake
+        discovery._LOOKUP_MISS.clear()
+        discovery.lookup_flags('Judul Kena Throttle')
+        self.assertNotIn('Judul Kena Throttle', discovery._LOOKUP_MISS)
+
+
+class SeasonalSharedPoolTest(unittest.TestCase):
+    def test_seasonal_reads_shared_ongoing_pool(self):
+        # seasonal() must not fire its own AniList query when the
+        # ongoing() pool (hero) is already fetched (fix #3).
+        calls = []
+        orig_get = discovery._get
+        pool = [{'id': f'anilist-{i}'} for i in range(50)]
+        def fake_get(variables, take=24):
+            calls.append((variables, take))
+            return pool[:take] if take <= 50 else pool
+        discovery._get = fake_get
+        try:
+            from vartanime.plugins._base import _CACHE, _CACHE_AT
+            _CACHE.clear(); _CACHE_AT.clear()
+            out = discovery.seasonal(24)
+            self.assertEqual(out, pool[:24])
+            # exactly one upstream ask total (ongoing), seasonal reuses it
+            self.assertEqual(len(calls), 1)
+            self.assertIn('status', calls[0][0])  # ongoing RELEASING query
+        finally:
+            discovery._get = orig_get
+            from vartanime.plugins._base import _CACHE, _CACHE_AT
+            _CACHE.clear(); _CACHE_AT.clear()
+
+
+class CachedSingleFlightTest(unittest.TestCase):
+    def test_cached_concurrent_cold_calls_fetch_once(self):
+        # Two threads racing a cold key: single-flight must collapse to
+        # one upstream fetch (fix #2).
+        import threading
+        from vartanime.plugins._base import cached, _CACHE, _CACHE_AT, _PERSIST
+        _CACHE.clear(); _CACHE_AT.clear(); _PERSIST.clear()
+        runs = []
+        barrier = threading.Barrier(2)
+        @cached(ttl=300)
+        def f(x):
+            runs.append(x)
+            _time.sleep(0.2)
+            return x * 2
+        results = []
+        def worker():
+            barrier.wait()
+            results.append(f(21))
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        self.assertEqual(sorted(results), [42, 42])
+        self.assertEqual(len(runs), 1)  # FAIL sebelum fix (2 fetches)
+        _CACHE.clear(); _CACHE_AT.clear(); _PERSIST.clear()
 
 
 if __name__ == '__main__':

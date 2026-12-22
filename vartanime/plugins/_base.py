@@ -85,11 +85,18 @@ def http_head(url, timeout=10):
     return r.status, r.headers.get('Content-Type', '')
 
 # POST JSON → parsed JSON response. Raises on error.
-def http_post_json(url, payload, timeout=15):
+def http_post_json_with_headers(url, payload, timeout=15):
+  # Variant that also returns response headers — callers (AniList) need
+  # X-RateLimit-* to throttle proactively instead of eating 429s.
   headers = {**HEADERS, 'Content-Type': 'application/json'}
   with _open(url, timeout, method='POST', headers=headers,
              data=json.dumps(payload).encode('utf-8')) as r:
-    return json.loads(r.read().decode('utf-8'))
+    return json.loads(r.read().decode('utf-8')), r.headers
+
+
+def http_post_json(url, payload, timeout=15):
+  body, _ = http_post_json_with_headers(url, payload, timeout=timeout)
+  return body
 
 # GET → open file-like response; caller reads chunks. Raises on error.
 def http_stream(url, timeout=30, headers=None):
@@ -127,9 +134,23 @@ _CACHE = {}
 _CACHE_AT = {}
 _PERSIST = set()  # keys that survive cache_clear() — the big catalog
 _CACHE_MAX = 512
+_CACHE_LOCKS = {}          # key → Lock (single flight, like fetch_soup)
+_CACHE_LOCKS_GUARD = threading.Lock()
+
+
+def _cache_lock(key):
+  with _CACHE_LOCKS_GUARD:
+    lk = _CACHE_LOCKS.get(key)
+    if lk is None:
+      lk = _CACHE_LOCKS[key] = threading.Lock()
+    return lk
+
 
 # Memoize with a TTL in seconds. Skips caching empty results.
 # persist=True → the entry survives cache_clear() (used for the catalog).
+# Single flight per key: concurrent callers on a cold key wait for the
+# first fetch instead of stampeding the upstream (AniList 429s come from
+# exactly that burst). Waiters re-read the cache after acquiring.
 def cached(ttl=300, persist=False):
   def dec(fn):
     def wrap(*args, **kwargs):
@@ -138,12 +159,17 @@ def cached(ttl=300, persist=False):
       val = _CACHE.get(key)
       if val is not None and now - _CACHE_AT.get(key, 0) < ttl:
         return val
-      val = fn(*args, **kwargs)
-      if val not in (None, [], {}):
-        _CACHE[key] = val
-        _CACHE_AT[key] = now
-        if persist:
-          _PERSIST.add(key)
+      with _cache_lock(key):
+        now = time.time()
+        val = _CACHE.get(key)
+        if val is not None and now - _CACHE_AT.get(key, 0) < ttl:
+          return val
+        val = fn(*args, **kwargs)
+        if val not in (None, [], {}):
+          _CACHE[key] = val
+          _CACHE_AT[key] = now
+          if persist:
+            _PERSIST.add(key)
         # ponytail: FIFO eviction (dict urutan insert), bukan LRU — entry
         # yang diakses ulang tidak pindah posisi. Cukup untuk pola cache ini.
         if len(_CACHE) > _CACHE_MAX:
@@ -151,7 +177,7 @@ def cached(ttl=300, persist=False):
             _CACHE.pop(old, None)
             _CACHE_AT.pop(old, None)
             _PERSIST.discard(old)
-      return val
+        return val
     return wrap
   return dec
 

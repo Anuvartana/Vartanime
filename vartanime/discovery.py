@@ -1,15 +1,18 @@
 # AniList discovery client — replaces list_all/latest/search_anime as the
-# list source. Public GraphQL, no auth, native urllib (http_post_json),
-# 90 req/min limit → @cached TTL + 429 Retry-After backoff/cooldown below.
+# list source. Public GraphQL, no auth, native urllib
+# (http_post_json_with_headers), unauthenticated limit is 30 req/min per
+# IP (x-ratelimit-limit header, measured live 2026-12-22 — NOT 90) →
+# @cached TTL + proactive header throttle below.
 import concurrent.futures
 import json
 import random
 import re
 import sys
+import threading
 import time
 import urllib.error
 
-from .plugins._base import cached, http_post_json
+from .plugins._base import cached, http_post_json_with_headers
 
 BASE = 'https://graphql.anilist.co'
 
@@ -72,6 +75,7 @@ _BLUR_TAGS = {'Nudity'}
 _BLUR_SEXUAL_TAGS = {'Nudity', 'Hypersexuality', 'Femdom', 'Boobjob',
                      'Fellatio', 'Large Breasts', 'Tentacles'}
 
+_LOOKUP_BUDGET = 10  # fresh AniList asks allowed per apply_nsfw_flags rail load
 _LOOKUP_MIN = 0.8
 # Season/part suffixes that don't change identity of the base series on
 # provider scrapes ("... 2nd Season", "Part 2"). _normTitle strips these so
@@ -81,15 +85,121 @@ _LOOKUP_SUFFIX = re.compile(
     r'\b(?:season\s*\d+|\d+(?:st|nd|rd|th)\s*season|part\s*\d+|cour\s*\d+|'
     r'final\s*season|ova|ona|movie|special|pv)\b')
 
-# 429 handling (AniList 90 req/min): honor Retry-After once, then stop
-# hammering — set a global cooldown so the next callers fail fast / fail
-# open instead of piling more requests onto a throttled host. Positive
-# results ride the @cached TTLs above; misses get a short negative cache
-# because @cached deliberately never stores None.
+# Rate-limit / 429 handling (AniList unauth: 30 req/min per IP):
+#  - _note_headers: snapshot X-RateLimit-{Remaining,Reset} from every
+#    response (incl. 429s) → _acquire fails fast/down-waits BEFORE the
+#    server has to say 429, instead of eating one and parking 60-120s.
+#  - _acquire: global pacer serializing actual POSTs through a token
+#    bucket seeded from the last header snapshot — stop firing when
+#    remaining hits 0, sleep until Reset only when needed.
+#  - A hard 429 still honors Retry-After once and trips a global
+#    cooldown so later callers fail fast / fail open. Positive results
+#    ride the @cached TTLs; misses get a longer negative cache below
+#    because @cached deliberately never stores None.
 _cooldown_until = 0.0
 _COOLDOWN_FALLBACK = 60  # no/invalid Retry-After header
 _LOOKUP_MISS = {}        # title -> monotonic ts
-_LOOKUP_MISS_TTL = 300
+_LOOKUP_MISS_TTL = 3600  # was 300: dead titles re-asked hourly, not 5-minutely
+
+# Header snapshot from the most recent AniList response (any thread).
+# _GUARD protects the triple; _remaining=None means "unknown yet" (no
+# response seen) → pacer assumes full bucket and lets the first burst
+# through, whose headers then seed the real values.
+_RL_LOCK = threading.Lock()
+_rl_remaining = None     # int | None
+_rl_reset_at = 0.0       # monotonic ts when the window refills
+_rl_limit = 30           # unauth default; header overrides when seen
+
+
+def _geth(headers, name):
+  try:
+    return headers.get(name) if headers else None
+  except Exception:
+    return None
+
+
+def _note_headers(headers):
+  global _rl_remaining, _rl_reset_at, _rl_limit
+  rem = _geth(headers, 'X-RateLimit-Remaining')
+  rst = _geth(headers, 'X-RateLimit-Reset')
+  lim = _geth(headers, 'X-RateLimit-Limit')
+  if rem is None and rst is None and lim is None:
+    return
+  with _RL_LOCK:
+    try:
+      _rl_remaining = int(rem) if rem is not None else _rl_remaining
+    except (TypeError, ValueError):
+      pass
+    try:
+      _rl_limit = int(lim) if lim is not None else _rl_limit
+    except (TypeError, ValueError):
+      pass
+    try:
+      if rst is not None:
+        _rl_reset_at = max(_rl_reset_at, float(rst) - time.time()
+                           + time.monotonic())
+    except (TypeError, ValueError):
+      pass
+
+
+def _acquire():
+  global _rl_remaining
+  # Proactive throttle, called before every AniList POST. Returns True
+  # when the caller may fire now, False when the server-side window is
+  # exhausted/unknown-exhausted and the caller should fail fast (lookup:
+  # fail-open None) or raise the cooldown-style 429 (_get). Does NOT
+  # sleep-hammer: one bounded wait until Reset (cap 120s), then re-check
+  # once — the next caller's _note_headers refresh moves the goalposts
+  # anyway.
+  if _cooldown_left() > 0:
+    return False
+  with _RL_LOCK:
+    rem, reset_at = _rl_remaining, _rl_reset_at
+  now = time.monotonic()
+  if rem is None:
+    return True  # no snapshot yet — first requests seed it
+  if rem > 0:
+    # Reserve one slot so parallel workers don't all see "5 left" and
+    # fire 5 at once past the limit.
+    with _RL_LOCK:
+      if _rl_remaining is not None and _rl_remaining > 0:
+        _rl_remaining -= 1
+        return True
+    return False
+  # rem == 0: window exhausted on the server's count. Wait until Reset
+  # (bounded) then let ONE caller through to re-seed via its headers.
+  # If Reset already passed (or was never sent, e.g. a bare 429) fall
+  # through to the optimistic refill below — otherwise _rl_remaining
+  # would sit at 0 forever with nobody able to fire the request that
+  # would refresh it.
+  if reset_at > now:
+    wait = reset_at - now
+    if wait > 120:
+      return False
+    time.sleep(wait)
+    now = time.monotonic()
+    if now < reset_at:
+      return False  # sleep was cut short / clock moved; fail fast
+  with _RL_LOCK:
+    if _rl_remaining == 0:
+      _rl_remaining = _rl_limit  # optimistic refill; headers correct it
+      _rl_remaining -= 1
+      return True
+  return False
+
+
+def _post(query, variables):
+  # Single AniList POST choke point: throttle-gated, header-noted.
+  # Raises urllib.error.HTTPError (429 incl.) on failure — callers keep
+  # their existing 429 handling. _acquire=False → synthesize the same
+  # 429 _get raises during cooldown so callers surface it uniformly.
+  if not _acquire():
+    raise urllib.error.HTTPError(
+        f'{BASE}/', 429, 'Too Many Requests (AniList rate-limit)', None, None)
+  payload, headers = http_post_json_with_headers(
+      f'{BASE}/', {'query': query, 'variables': variables})
+  _note_headers(headers)
+  return payload
 
 
 def _cooldown_left():
@@ -165,7 +275,7 @@ def lookup_flags(title):
   # ponytail: per-title AniList SEARCH_MATCH, token-overlap guard (>=0.8
   # seperti resolve._score) buat ngindarin match judul tetangga. Return
   # None kalau miss/error → caller fail-open (item tetep tampil). Misses
-  # are negative-cached 300s (see _LOOKUP_MISS) so long sessions don't
+  # are negative-cached 3600s (see _LOOKUP_MISS) so long sessions don't
   # re-ask AniList the same dead title on every rail reload.
   if not title:
     return None
@@ -174,17 +284,31 @@ def lookup_flags(title):
     return None
   if _cooldown_left() > 0:
     return None
+  # Proactive: budget exhausted → fail open now, not after a 429.
+  # _post/_acquire will also gate, but checking the snapshot here keeps
+  # the miss-cache write below from poisoning a throttled title for an
+  # hour when we never actually asked.
+  with _RL_LOCK:
+    _rem = _rl_remaining
+  if _rem is not None and _rem <= 0:
+    return None
   try:
-    payload = http_post_json(f'{BASE}/', {'query': _LOOKUP_QUERY,
-                                          'variables': {'search': title}})
+    payload = _post(_LOOKUP_QUERY, {'search': title})
     media = (payload.get('data') or {}).get('Page', {}).get('media') or []
   except urllib.error.HTTPError as e:
     if e.code == 429:
       _trip_cooldown(e, 0)
+      # Local throttle 429s (cooldown / header budget / synthetic) mean
+      # we never asked AniList — don't miss-cache this title for an hour,
+      # next rail reload should retry it. A real server 429 also lands
+      # here, but it trips the global cooldown above anyway, so the
+      # title gets retried after cooldown either way.
+      return None
     _LOOKUP_MISS[title] = time.monotonic()
     return None
   except Exception:
-    _LOOKUP_MISS[title] = time.monotonic()
+    # Transient (network/timeout/5xx-ish): don't poison the miss cache
+    # for an hour on an outage blip.
     return None
   want = set(_norm_title(title).split())
   if not want:
@@ -220,13 +344,41 @@ def apply_nsfw_flags(items):
   # Provider-scraped rail items carry no AniList metadata (title/url/image
   # only) — lookup by title, drop hide-flagged, tag blur_cover on ecchi.
   # Fail-open: miss/error → item passes through unflagged.
-  # Cold lookup diparalelkan (4 worker; AniList 90 req/min, cache menahan
-  # sebagian besar) — merge tetap serial, urutan hasil = urutan input.
+  # Cold lookup diparalelkan (2 worker; AniList 30 req/min unauth, cache
+  # menahan sebagian besar) — merge tetap serial, urutan hasil = urutan
+  # input. Budget: at most _LOOKUP_BUDGET fresh AniList asks per rail
+  # reload (remaining beyond that pass through unflagged); cached/miss
+  # hits above are free and don't count. This was the burst that ate the
+  # whole 30/min window in one rail load.
   items = items or []
   if not items:
     return []
-  with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-    flags_list = list(ex.map(lambda it: lookup_flags(it.get('title') or ''), items))
+  budget = [_LOOKUP_BUDGET]
+
+  def _lookup(it):
+    title = it.get('title') or ''
+    # Free paths (cache hit / miss-cache / throttle-skip) return quickly
+    # without touching budget; only a real fresh ask decrements. We
+    # approximate "fresh" by checking budget around the call: snapshot
+    # before, and if the call actually went to AniList the miss-cache /
+    # result state changed — simpler and honest enough: count every
+    # title not short-circuited by the miss-cache/cooldown pre-checks.
+    ts = _LOOKUP_MISS.get(title)
+    if ts is not None and time.monotonic() - ts < _LOOKUP_MISS_TTL:
+      return lookup_flags(title)
+    if _cooldown_left() > 0:
+      return None
+    with _RL_LOCK:
+      rem = _rl_remaining
+    if rem is not None and rem <= 0:
+      return None
+    if budget[0] <= 0:
+      return None
+    budget[0] -= 1
+    return lookup_flags(title)
+
+  with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    flags_list = list(ex.map(_lookup, items))
   out = []
   for it, flags in zip(items, flags_list):
     if flags and flags.get('hide'):
@@ -276,7 +428,9 @@ def _get(variables, take=24):
   # so transient errors don't stick; one retry covers web + RN). A 429 is
   # different: wait out Retry-After once, and if the server still says no,
   # trip a global cooldown (later calls raise immediately instead of
-  # burning quota) and re-raise so the caller surfaces it.
+  # burning quota) and re-raise so the caller surfaces it. Proactive
+  # gating lives in _post/_acquire (header snapshot) — here we just keep
+  # the hard-429 path.
   # Overfetch +25 (cap 50) so filtering adult/hentai out in _items doesn't
   # shrink grids/search below the requested count.
   _per = int(variables.get('perPage', take))
@@ -287,7 +441,7 @@ def _get(variables, take=24):
       raise urllib.error.HTTPError(
           f'{BASE}/', 429, 'Too Many Requests (AniList cooldown)', None, None)
     try:
-      payload = http_post_json(f'{BASE}/', {'query': _QUERY, 'variables': variables})
+      payload = _post(_QUERY, variables)
       if 'data' not in payload:
         raise RuntimeError(f'AniList error: {payload.get("errors") or payload}')
       return _items(payload['data'].get('Page', {}).get('media'), take)
@@ -314,6 +468,15 @@ def top(n=24):
 
 @cached(ttl=3600)
 def seasonal(n=24):
+  # Was its own query (POPULARITY_DESC this season) separate from
+  # ongoing() (RELEASING this season) — two near-identical cold fetches
+  # per Home load. Now reads the shared ongoing() pool (one AniList ask
+  # serves hero + seasonal); ongoing is POPULARITY_DESC RELEASING so the
+  # pool order still matches. Pool is 50 deep; asking n>50 falls back to
+  # a direct query so callers aren't silently capped.
+  pool = ongoing(_HERO_POOL)
+  if n <= len(pool):
+    return pool[:n]
   import datetime
   now = datetime.datetime.now()
   season = _SEASONS[(now.month - 1) // 3]
