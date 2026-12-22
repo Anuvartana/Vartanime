@@ -5,6 +5,8 @@
 //     (dan server harus bind 0.0.0.0 dulu supaya kebuka dari HP).
 import { Platform } from 'react-native'
 
+import { storage } from './theme'
+
 export interface Item {
   id?: string
   url?: string
@@ -69,9 +71,30 @@ export function matchEp(srcEps: Ep[], anchorTitle: string, idx: number): Ep | un
   return srcEps[idx]
 }
 
-const qOf = (label: string) => {
+export const qOf = (label: string) => {
   const m = label.match(/^\[(\d+)p\]/i)
   return m ? parseInt(m[1], 10) : 0
+}
+
+// Resolusi terakhir yang diputar (persist lintas sesi): "720p" / "480p" /
+// null (belum pernah pilih). Disimpan lowercase bracket key, sama kayak
+// keyOf di changeRes.
+export const LAST_RES_KEY = 'vartanime-last-res'
+export const readLastRes = (): string | null => storage.get(LAST_RES_KEY)
+export const saveLastRes = (label: string) => {
+  const m = label.match(/^\[(.+?)\]/)?.[1]
+  if (m) storage.set(LAST_RES_KEY, m.toLowerCase())
+}
+
+// Urutan try buat auto-play: resolusi terakhir dulu (semua server di grup
+// itu, urutan mergedDownloads), baru resolusi lain tertinggi → terendah.
+// MKV dibuang (browser ga bisa decode) — sama kayak modal lama/loadResOpts.
+export function playOrder(opts: DownloadOpt[], lastRes: string | null): DownloadOpt[] {
+  const live = opts.filter(o => !/mkv/i.test(o.label))
+  const keyOf = (l: string) => (l.match(/^\[(.+?)\]/)?.[1] || '').toLowerCase()
+  const pref = lastRes ? live.filter(o => keyOf(o.label) === lastRes) : []
+  const rest = live.filter(o => !pref.includes(o))
+  return [...pref, ...rest]
 }
 
 // Gabung opsi dari semua provider: dedupe URL, urut kualitas tertinggi dulu

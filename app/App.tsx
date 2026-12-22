@@ -17,7 +17,7 @@ import Svg, { Defs, LinearGradient as SvgGrad, Stop, Text as SvgText } from 'rea
 import { useFonts, Outfit_500Medium, Outfit_700Bold, Outfit_800ExtraBold } from '@expo-google-fonts/outfit'
 import { Rubik_400Regular, Rubik_500Medium, Rubik_600SemiBold } from '@expo-google-fonts/rubik'
 
-import { api, mergedDownloads, resolveBase } from './src/api'
+import { api, mergedDownloads, playOrder, readLastRes, resolveBase, saveLastRes } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -158,6 +158,13 @@ function AppInner() {
   const [resBusy, setResBusy] = useState(false)
   const [resErr, setResErr] = useState<string | null>(null)
   const [seekTo, setSeekTo] = useState<{ sec: number; playing: boolean; nonce: number } | null>(null)
+  // Resolusi terakhir yang berhasil diputar — urutan try auto-play. Ref biar
+  // playEp/changeRes selalu baca nilai terbaru tanpa re-render; state cuma
+  // buat kasihtau UI mana chip yang aktif (curRes udah pegang itu). Pref
+  // persist di storage (api.readLastRes/saveLastRes) — web sync, native
+  // fire-and-forget (pola tema: toggle sebelum mount-resolve sekarang pun
+  // window-nya sesaat).
+  const lastResRef = useRef<string | null>(readLastRes())
   const playerRef = useRef<VideoPlayer | null>(null)
   const resKeyRef = useRef<string | null>(null) // ep_url-nya cache resOpts — pindah episode invalidasi
   const seekedNonceRef = useRef(0) // nonce seek terakhir yang udah dikerjain VideoCore (cegah seek dobel)
@@ -558,23 +565,26 @@ function AppInner() {
     }
   }
 
-  const handlePlay = async (url: string, label: string, epIdx?: number) => {
-    // Langsung pindah ke halaman nonton — loading resolve stream di player.
-    if (epIdx !== undefined) { setCurrentEpIdx(epIdx); setProgressCtx(mkProgressCtx(epIdx)) }
-    else setProgressCtx(null)
-    setSeekTo(null); resKeyRef.current = null; setResOpts(null); setResErr(null)
-    setCurRes(label)
-    setView('player'); setStream(null); setStreamError(null); scrollTop()
-    try {
-      const r = await api.play(url, label)
-      if (r.stream) setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
-      else setStreamError(r.error || 'Gagal memutar')
-    } catch (err) { setStreamError(eMsg(err)) }
+  // Mark resolusi yang berhasil diputar sebagai "terakhir dipakai" —
+  // dipanggil tiap stream beneran nyala (playEp auto-play pertama,
+  // changeRes mid-play). Label tanpa bracket ([720p]) ga
+  // ngeset apa-apa; saveLastRes yang nge-guard.
+  const noteResUsed = (label: string) => {
+    const m = label.match(/^\[(.+?)\]/)?.[1]
+    if (!m) return
+    const key = m.toLowerCase()
+    lastResRef.current = key
+    saveLastRes(label)
   }
 
-  // Auto-play episode by index (prev/next nav) — try options until one streams.
-  // Opsi dari SEMUA plugin sumber, kualitas tertinggi dulu (HD lintas plugin
-  // menang), baru fallback ke daftar provider aktif.
+  // Auto-play episode by index — SATU-SATUNYA jalur play dari detail:
+  // klik episode / Putar Episode 1 / prev-next / continue semua lewat
+  // sini, tanpa modal pilih server/resolusi. Opsi dari SEMUA plugin
+  // sumber di-scrape paralel, diurutkan pakai resolusi terakhir yang
+  // berhasil diputar (playOrder: grup resolusi terakhir dulu, baru
+  // kualitas tertinggi → terendah), terus auto-try tiap opsi sampe satu
+  // yang stream. Provider/resolusi/server mati di tengah jalan bukan
+  // error buat user — cuma opsi berikutnya yang dicoba.
   const playEp = async (idx: number) => {
     if (!anime || idx < 0 || idx >= anime.episodes.length) return
     const ep = anime.episodes[idx]
@@ -587,10 +597,11 @@ function AppInner() {
       const merged = await mergedDownloads(srcs, idx, ep)
       const opts = merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options
       if (!opts.length) { setStreamError('Tidak ada server tersedia'); return }
-      for (const opt of opts) {
+      for (const opt of playOrder(opts, lastResRef.current)) {
         try {
           const r = await api.play(opt.url, opt.label)
           if (r.stream) {
+            noteResUsed(opt.label)
             setCurRes(opt.label)
             setStream(r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream)
             return
@@ -647,6 +658,7 @@ function AppInner() {
           if (!r.stream) { lastErr = r.error || lastErr; continue }
           const next = r.stream.startsWith('http') ? r.stream : (await resolveBase()) + r.stream
           if (next === stream) return // resolusi yang sama persis — ga perlu swap
+          noteResUsed(c.label)
           // Stream baru udah aman di tangan → baru sekarang baca posisi live.
           const p = playerRef.current
           const sec = p ? p.currentTime : 0
@@ -659,11 +671,6 @@ function AppInner() {
       }
       setResErr(lastErr)
     } finally { setResBusy(false) }
-  }
-
-  const handleDownload = (opt: DownloadOpt, ep: Ep) => {
-    const base = (anime?.info.title || (anime?.item && anime.item.title) || '').replace(/\s+Subtitle Indonesia.*$/i, '')
-    api.download(opt.url, `${base} — ${ep.title}`, opt.label).catch(err => setError(eMsg(err)))
   }
 
   if (!fontsLoaded) return null
@@ -711,9 +718,9 @@ function AppInner() {
                     onPick={pickAnime} scrollRef={scrollRef} />
         )}
         {view === 'anime' && anime && (
-          <AnimeView anime={anime} onPlay={handlePlay}
-                     onDownload={handleDownload} onBack={goBackOrigin}
-                     onEnsureSources={ensureSources} />
+          <AnimeView anime={anime}
+                     onPlayEp={playEp}
+                     onBack={goBackOrigin} />
         )}
         {view === 'player' && (
           <PlayerView stream={stream} error={streamError} onBack={() => setView('anime')}
@@ -1615,72 +1622,17 @@ function Btn({ primary, play, ghost, small, disabled, onPress, icon, children, s
 
 /* ── Anime detail ───────────────────────────────────────── */
 
-interface ResSelectProps {
-  options: ResOption[]
-  value: string
-  onChange: (v: string) => void
-}
-
-function ResSelect({ options, value, onChange }: ResSelectProps) {
-  const { C, s } = useTheme()
-  const [open, setOpen] = useState(false)
-  const cur = options.find(o => o.url === value) || options[0]
-
-  useEffect(() => {
-    if (!open) return
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setOpen(false); return true })
-    return () => sub.remove()
-  }, [open])
-
-  return (
-    <>
-      <Pressable style={[s.rselectBtn, open && { borderColor: C.primary }]} onPress={() => setOpen(o => !o)}
-                 accessibilityRole="button" accessibilityState={{ expanded: open }}>
-        <Text style={s.rselectText} numberOfLines={1}>{cur?.name}</Text>
-        <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}>
-          <Ic.chev color={C.primary2} size={18} />
-        </View>
-      </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={s.rselectBackdrop} onPress={() => setOpen(false)}>
-          <Pressable style={s.rselectSheet} onPress={() => {}}>
-            {options.map(o => (
-              <Pressable key={o.url} style={[s.rselectItem, o.url === cur?.url && s.rselectItemOn]}
-                         onPress={() => { onChange(o.url); setOpen(false) }}>
-                <Text style={o.url === cur?.url ? s.rselectItemOnText : s.rselectItemText} numberOfLines={1}>{o.name}</Text>
-              </Pressable>
-            ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
-    </>
-  )
-}
-
 interface AnimeViewProps {
   anime: AnimeState
-  onPlay: (url: string, label: string, epIdx: number) => void
-  onDownload: (opt: DownloadOpt, ep: Ep) => void
+  // Klik episode / Putar Episode 1 → playEp parent (auto-play, urutan
+  // resolusi terakhir, try semua server). Ga ada modal pilih server lagi.
+  onPlayEp: (idx: number) => void
   onBack: () => void
-  onEnsureSources: (st: AnimeState) => Promise<SourceEps[]>
 }
 
-// Opsi server di modal: name = teks bersih (tanpa [res] prefix), label = raw server label
-interface ResOption {
-  name: string
-  url: string
-  label: string
-}
-
-function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: AnimeViewProps) {
+function AnimeView({ anime, onPlayEp, onBack }: AnimeViewProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
-  const [opts, setOpts] = useState<{ ep: Ep; options: DownloadOpt[] } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [stale, setStale] = useState(false) // masih ada plugin yang scrape di background
-  const [err, setErr] = useState<string | null>(null)
-  const [sel, setSel] = useState<Record<string, string>>({})
-  const [pickedEpIdx, setPickedEpIdx] = useState<number>(0)
   const [detailHovered, setDetailHovered] = useState(false)
   const item = anime.item || ({} as Item)
   const { info, episodes, provider } = anime
@@ -1696,56 +1648,6 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
       }).catch(() => {})
     return () => { alive = false }
   }, [provider, anime.url])
-
-  const pick = async (ep: Ep, idx: number) => {
-    setPickedEpIdx(idx)
-    setBusy(true); setErr(null); setOpts(null)
-    setStale(true)
-    try {
-      // Scrape downloads dari SEMUA plugin sumber (bukan cuma provider aktif)
-      // secara paralel + progresif: hasil yang cepat langsung bisa dipilih,
-      // yang lambat nyusul masuk dan menggeser urutan ke kualitas tertinggi.
-      // `sources` belum tentu keisi pas episode ini diklik (enrich background
-      // belum selesai) — tunggu dia dulu, jangan langsung nyerah 1 provider.
-      const srcs = await onEnsureSources(anime)
-      let closed = false
-      const final = await mergedDownloads(srcs, idx, ep, partial => {
-        if (closed) return
-        setBusy(false) // hasil pertama boleh langsung dipilih
-        setOpts({ ep, options: partial })
-      })
-      closed = true
-      setOpts({ ep, options: final })
-      if (!final.length) setErr('Tidak ada server kompatibel di plugin manapun.')
-    }
-    catch (e) { setErr(eMsg(e)) }
-    finally { setBusy(false); setStale(false) }
-  }
-
-  const pickList = useMemo(() => (opts ? opts.options : []), [opts])
-  const QUALITY_ORDER: Record<string, number> = { '1080p': 0, '720p': 1, '480p': 2, '360p': 3 }
-
-  const groups = useMemo(() => {
-    const map = new Map<string, ResOption[]>()
-    // Browser tak bisa decode MKV — sama spt web, hidden utk player mobile.
-    // Backend tetap nyaji semua opsi (termasuk MKV).
-    pickList.filter(o => !/mkv/i.test(o.label)).forEach(o => {
-      const m = o.label.match(/^\[(.+?)\]\s*(.*)$/)
-      const res = m ? m[1] : 'Lainnya'
-      const name = m ? m[2] : o.label
-      if (!map.has(res)) map.set(res, [])
-      map.get(res)!.push({ name, url: o.url, label: o.label })
-    })
-    return [...map.entries()]
-      .map(([res, options]) => ({ res, options }))
-      .sort((a, b) => (QUALITY_ORDER[a.res] ?? 99) - (QUALITY_ORDER[b.res] ?? 99))
-  }, [pickList])
-
-  useEffect(() => {
-    if (!opts) return
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setOpts(null); return true })
-    return () => sub.remove()
-  }, [opts])
 
   return (
     <View style={[s.wrap, s.pagePad]}>
@@ -1773,7 +1675,7 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
             {!!item.year && <View style={s.pill}><Text style={s.pillText}>{item.year}</Text></View>}
           </View>
           <View style={s.detailActions}>
-            <Btn primary disabled={!episodes.length} onPress={() => episodes[0] && pick(episodes[0], 0)}
+            <Btn primary disabled={!episodes.length} onPress={() => episodes[0] && onPlayEp(0)}
                  icon={<Ic.playLg color={C.white} size={20} />}>Putar Episode 1</Btn>
             <Btn ghost onPress={onBack} icon={<Ic.home color={C.fg} size={18} />}>Beranda</Btn>
           </View>
@@ -1786,7 +1688,7 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
         {episodes.map((ep, i) => {
           const pr = epProg.get(i)
           return (
-            <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => pick(ep, i)}>
+            <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => onPlayEp(i)}>
               <Text style={s.epNum}>{String(i + 1).padStart(2, '0')}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={s.epTitle} numberOfLines={1}>{ep.title}</Text>
@@ -1799,56 +1701,6 @@ function AnimeView({ anime, onPlay, onDownload, onBack, onEnsureSources }: Anime
         })}
       </View>
 
-      {err && <Text style={[s.hint, s.hintCenter, s.hintCenterBad, { textAlign: 'center' }]}>{err}</Text>}
-
-      <Modal visible={busy} transparent animationType="fade" onRequestClose={() => {}}>
-        <View style={s.modalOverlay}>
-          <View style={s.modalCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingVertical: 12 }}>
-              <Spinner />
-              <Text style={s.hint}>Mengambil link download…</Text>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {opts && (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setOpts(null)}>
-          <Pressable style={s.modalOverlay} onPress={() => setOpts(null)}>
-            <Pressable style={s.modalCard} onPress={() => {}}>
-              <View style={s.optsHead}>
-                <Text style={s.optsTitle} numberOfLines={1}>{opts.ep.title}</Text>
-                <Pressable style={s.iconBtn} onPress={() => setOpts(null)} hitSlop={8} accessibilityLabel="Tutup pilihan server">
-                  <Ic.x color={C.fgDim} size={16} />
-                </Pressable>
-              </View>
-              <ScrollView showsVerticalScrollIndicator={false}>
-                {stale && (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 6 }}>
-                    <Spinner />
-                    <Text style={s.dim}>Plugin lain masih scrape…</Text>
-                  </View>
-                )}
-                {!opts.options.length && !stale && <Text style={[s.hint, { textAlign: 'center', paddingVertical: 12 }]}>Tidak ada server kompatibel.</Text>}
-                {groups.map(g => {
-                  const cur = sel[g.res] || g.options[0].url
-                  const picked = g.options.find(o => o.url === cur) ?? g.options[0]
-                  return (
-                    <View key={g.res} style={[s.optGroup, { marginBottom: 8 }, !desktop && { flexWrap: 'wrap' }]}>
-                      <Text style={s.optGroupTitle}>{g.res}</Text>
-                      <ResSelect options={g.options} value={cur} onChange={v => setSel(prev => ({ ...prev, [g.res]: v }))} />
-                      <View style={[s.optBtns, !desktop && { width: '100%' }]}>
-                        <Btn play small onPress={() => onPlay(cur, picked.label, pickedEpIdx)} icon={<Ic.playLg color={C.white} size={16} />}>Play</Btn>
-                        <Btn ghost small onPress={() => onDownload({ url: cur, label: picked.label }, opts.ep)} icon={<Ic.down color={C.fg} size={16} />}>Download</Btn>
-                      </View>
-                    </View>
-                  )
-                })}
-              </ScrollView>
-            </Pressable>
-          </Pressable>
-        </Modal>
-      )}
     </View>
   )
 }
