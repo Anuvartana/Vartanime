@@ -47,9 +47,11 @@ PYINSTALLER_ARGS = [
   "--name", "Vartanime",
 ]
 if ICO.exists():
-  PYINSTALLER_ARGS += ["--icon", str(ICO)]
+  # Absolute paths: --specpath makes PyInstaller resolve relative file args
+  # against build/, not the cwd (same trap as --add-data below).
+  PYINSTALLER_ARGS += ["--icon", str(ICO.resolve())]
 if VERSION_FILE.exists():
-  PYINSTALLER_ARGS += ["--version-file", str(VERSION_FILE)]
+  PYINSTALLER_ARGS += ["--version-file", str(VERSION_FILE.resolve())]
 PYINSTALLER_ARGS += [
   # dynamic imports — PyInstaller can't auto-detect these
   # (server._providers() loads vartanime.plugins.* via pkgutil/importlib)
@@ -71,7 +73,9 @@ PYINSTALLER_ARGS += [
   "--hidden-import", "webview.platforms.edgechromium",
   # RN web build (react-native-web; static files diserve vartanime.server.
   # _STATIC_DIR is relative to __file__, so it resolves to _MEIPASS/app/dist)
-  "--add-data", f"{UI_DIST};app/dist",
+  # Absolute source path: --specpath makes PyInstaller resolve relative
+  # --add-data sources against build/, not the cwd — app\dist would miss.
+  "--add-data", f"{UI_DIST.resolve()};app/dist",
   "vartanime/app.py"
 ]
 

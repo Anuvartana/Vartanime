@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vartanime"
-version = "2.0.1"
+version = "1.0.0"
 description = "Subtitle Indonesia Anime Searcher - backend API for the Expo app"
 readme = "README.md"
 license = "MIT"

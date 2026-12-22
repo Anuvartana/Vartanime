@@ -1,6 +1,6 @@
 {
   "name": "app",
-  "version": "2.0.1",
+  "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/outfit": "^0.4.3",
