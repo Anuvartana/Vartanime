@@ -59,6 +59,19 @@ for _ext, _type in (
 
 _jobs = {}  # job_id → status dict (frontend polls /api/jobs)
 _jobs_lock = threading.Lock()
+_JOBS_KEEP = 30  # finished jobs kept for toast history; running never pruned
+
+def _prune_jobs_locked():
+  # ponytail: simple count-based prune, no TTL timers (user preference: zero-overhead)
+  excess = len(_jobs) - _JOBS_KEEP
+  if excess <= 0:
+    return
+  for jid in sorted(_jobs):
+    if excess <= 0:
+      break
+    if _jobs[jid].get('status') != 'running':
+      del _jobs[jid]
+      excess -= 1
 _job_seq = [0]
 
 
@@ -135,6 +148,7 @@ def _dl_worker(jid, server_url, title, label=''):
       j["error"] = reason
     else:
       j["dest"], j["size"] = dest, size
+    _prune_jobs_locked()
 
 
 def _probe_faststart(direct_url):
@@ -243,6 +257,7 @@ def _play_cache_worker(jid, server_url, label):
         # ketahuan, client tampilkan "ukuran tidak diketahui").
         if 'total' in locals() and total:
           j["total"] = total
+    _prune_jobs_locked()
 
 
 

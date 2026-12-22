@@ -58,3 +58,21 @@ class FaststartProbeTest(unittest.TestCase):
     def test_non_faststart_head_rejected(self):
         head = self._head(False)
         self.assertFalse(_is_faststart(head))
+
+
+class JobsPruneTest(unittest.TestCase):
+    def test_jobs_pruned_to_recent(self):
+        from vartanime import server
+        with server._jobs_lock:
+            old = dict(server._jobs)
+            server._jobs.clear()
+            try:
+                for i in range(80):
+                    server._jobs[i] = {'id': i, 'status': 'done', 'done': 0, 'total': 0}
+                server._prune_jobs_locked()  # belum ada -> test gagal dulu
+                self.assertLessEqual(len(server._jobs), 30)
+                self.assertEqual(max(server._jobs), 79)
+            finally:
+                server._jobs.clear()
+                server._jobs.update(old)
+
