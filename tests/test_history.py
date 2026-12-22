@@ -190,6 +190,12 @@ class HistoryTestCase(unittest.TestCase):
         self.assertEqual(self._fetchall('SELECT * FROM series'), [])
         self.assertEqual(self._fetchall('SELECT * FROM episode_progress'), [])
 
+    def test_init_db_idempotent(self):
+        history.init_db()
+        history.init_db()  # kedua kali harus no-op, tidak error, tabel tetap ada
+        rows = history.list_continue(5)
+        self.assertEqual(rows, [])
+
     def test_detail_by_key_resolves_provider_and_url(self):
         history.upsert_progress(self._progress(position_sec=100.0))
         d = history.detail_by_key('otakudesu',

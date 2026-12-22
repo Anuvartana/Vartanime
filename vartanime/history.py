@@ -3,6 +3,7 @@
 # ~/.vartanime/history.db under HOME (Chaquopy sets HOME=filesDir on Android).
 import os
 import sqlite3
+import threading
 import time
 
 _SCHEMA = """
@@ -53,13 +54,23 @@ def _conn():
   return conn
 
 
+_init_lock = threading.Lock()
+_inited_path = [None]
+
 def init_db():
-  conn = _conn()
-  try:
-    conn.executescript(_SCHEMA)
-    conn.commit()
-  finally:
-    conn.close()
+  path = db_path()
+  if _inited_path[0] == path:
+    return
+  with _init_lock:
+    if _inited_path[0] == path:
+      return
+    _inited_path[0] = path
+    conn = _conn()
+    try:
+      conn.executescript(_SCHEMA)
+      conn.commit()
+    finally:
+      conn.close()
 
 
 def _now():
