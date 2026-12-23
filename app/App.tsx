@@ -176,7 +176,14 @@ function AppInner() {
   const [megaPct, setMegaPct] = useState<number | null>(null)
   const [epLoadingMore, setEpLoadingMore] = useState(false)
   const megaSidRef = useRef<number | null>(null) // sid Mega aktif (cancel pas pindah/gagal)
-  const megaAbortRef = useRef(false) // flag abort poll loop Mega
+  const megaAbortRef = useRef(false) // flag abort poll loop Mega (baca: waitMega/changeRes)
+  // playGenRef = generasi playEpFor — tiap pindah episode di-increment.
+  // waitPlayerReady nangkep generasi waktu mulai, abort kalo generasi udah
+  // berubah (episode diganti di tengah nunggu). BUKAN boolean: boolean
+  // playEpFor-set-true nggak pernah di-reset siapa pun buat opsi non-Mega,
+  // jadi waitPlayerReady langsung gagal — persis bug lama megaAbortRef yang
+  // dipake bareng (flag Mega dibaca waiter player). Counter nggak butuh reset.
+  const playGenRef = useRef(0)
   const [seekTo, setSeekTo] = useState<{ sec: number; playing: boolean; nonce: number } | null>(null)
   // Resolusi terakhir yang berhasil diputar — urutan try auto-play. Ref biar
   // playEp/changeRes selalu baca nilai terbaru tanpa re-render; state cuma
@@ -187,7 +194,6 @@ function AppInner() {
   const lastResRef = useRef<string | null>(readLastRes())
   const playerRef = useRef<VideoPlayer | null>(null)
   const resKeyRef = useRef<string | null>(null) // ep_url-nya cache resOpts — pindah episode invalidasi
-  const seekedNonceRef = useRef(0) // nonce seek terakhir yang udah dikerjain VideoCore (cegah seek dobel)
   // Fallback player: stream yang udah di-set lagi error di VideoCore
   // (statusChange 'error' — upstream mati di tengah, mis. vidcache 500).
   // playEpFor nunggu sinyal ini buat lanjut opsi/resolusi BERIKUTNYA —
@@ -708,6 +714,7 @@ function AppInner() {
     // Pindah episode: abort poll Mega lama + cancel thread download-nya biar
     // ga ngunduh full-file sia-sia di background.
     megaAbortRef.current = true
+    const myGen = ++playGenRef.current
     if (megaSidRef.current != null) { void api.megaCancel(megaSidRef.current); megaSidRef.current = null }
     setView('player'); setStream(null); setStreamError(null); scrollTop()
     try {
@@ -744,10 +751,11 @@ function AppInner() {
       }
       const waitPlayerReady = async (nonce: number, timeoutMs = 20000): Promise<boolean> => {
         // Tunggu VideoCore ngelaporin readyToPlay (atau error) buat stream
-        // nonce ini. Timeout = anggap gagal, lanjut opsi berikut.
+        // nonce ini. Timeout = anggap gagal, lanjut opsi berikut. Abort
+        // kalo generasi playEpFor udah berubah (pindah episode di tengah).
         const t0 = Date.now()
         while (Date.now() - t0 < timeoutMs) {
-          if (megaAbortRef.current) return false
+          if (playGenRef.current !== myGen) return false
           if (playerReadyRef.current >= nonce) return true
           const e = playerErrRef.current
           if (e && e.nonce === nonce) return false
@@ -963,7 +971,7 @@ function AppInner() {
           <PlayerView stream={stream} streamNonce={streamNonce} error={streamError} onBack={() => setView('anime')}
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx}
-                      seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
+                      seekTo={seekTo} playerRef={playerRef}
                       resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr} megaActive={megaActive} megaPct={megaPct}
                       onLoadResOpts={loadResOpts} onChangeRes={changeRes}
                       onPlayerReady={(n) => { playerReadyRef.current = Math.max(playerReadyRef.current, n) }}
@@ -1987,7 +1995,6 @@ interface PlayerViewProps {
   // Ganti resolusi mid-play (lihat changeRes di AppInner).
   seekTo: { sec: number; playing: boolean; nonce: number } | null
   playerRef: RefObject<VideoPlayer | null>
-  seekedNonceRef: RefObject<number>
   resOpts: DownloadOpt[] | null
   curRes: string | null
   resBusy: boolean
@@ -2003,7 +2010,7 @@ interface PlayerViewProps {
 }
 
 function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
-                      seekTo, playerRef, seekedNonceRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
+                      seekTo, playerRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
                       onLoadResOpts, onChangeRes, onPlayerReady, onPlayerError }: PlayerViewProps) {
   const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
@@ -2052,7 +2059,7 @@ function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx
             </View>
           )
           : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} streamNonce={streamNonce} progressCtx={progressCtx}
-                       seekTo={seekTo} playerRef={playerRef} seekedNonceRef={seekedNonceRef}
+                       seekTo={seekTo} playerRef={playerRef}
                        onReady={onPlayerReady} onError={onPlayerError} />}
       {(loading || error) ? null : (
         <View style={s.resBar}>
@@ -2128,13 +2135,12 @@ function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx
 }
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
-function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, seekedNonceRef, onReady, onError }: {
+function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onReady, onError }: {
   stream: string
   streamNonce: number
   progressCtx: ProgressCtx | null
   seekTo: { sec: number; playing: boolean; nonce: number } | null
   playerRef: RefObject<VideoPlayer | null>
-  seekedNonceRef: RefObject<number>
   onReady?: (nonce: number) => void
   onError?: (nonce: number, msg: string) => void
 }) {
@@ -2148,13 +2154,24 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, seeked
   // _synchronizeWithFirstVideo) + probe headless Chrome 2026-12-20.
   const player = useVideoPlayer(stream, p => { p.loop = false; p.timeUpdateEventInterval = 5; p.play() })
   playerRef.current = player
+  // ponytail: seek/resume target dibaca lewat ref, BUKAN closure listener.
+  // Listener di bawah cuma dipasang ulang pas [player] berubah; player baru
+  // (resolusi swap) bisa fire readyToPlay SEBELUM effect re-subscribe, dan
+  // closure lama nangkep seekTo/streamNonce dari render sebelumnya. Ref
+  // selalu fresh tiap render — handler mana pun yang jalan, baca nilai
+  // terbaru. (Bug: swap resolusi balik ke detik 0 berkali-kali.)
+  const seekToRef = useRef(seekTo)
+  seekToRef.current = seekTo
+  const nonceRef = useRef(streamNonce)
+  nonceRef.current = streamNonce
+  const readyRef = useRef(false) // resume-check selesai — sebelum itu jangan kirim progress ~0
+  const landedRef = useRef<number | null>(null) // nonce seek yang udah BENERAN landed (posisi approving target)
   const ctxRef = useRef<ProgressCtx | null>(progressCtx)
   ctxRef.current = progressCtx
   const posRef = useRef(0)
   const durRef = useRef(0)
   const sentRef = useRef(-1) // posisi terakhir yang udah dikirim (cegah duplikat)
   const lastSentAtRef = useRef(0)
-  const readyRef = useRef(false) // resume-check selesai — sebelum itu jangan kirim progress ~0
 
   // Kirim progress ke backend; best-effort (gagal jaringan = diam aja,
   // posisi terakhir tetap aman di flush berikutnya).
@@ -2177,28 +2194,54 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, seeked
   useEffect(() => {
     const subs = [
       // Ganti resolusi mid-play: pas stream BARU readyToPlay → loncat ke detik
-      // yang ditangkap dari pemain lama, lalu balikin play/pause-nya. Seek
-      // cuma sekali per swap (nonce) — statusChange bisa fire berkali-kali.
+      // yang ditangkap dari pemain lama, lalu balikin play/pause-nya.
+      // ponytail: seek target DIBACA DARI REF (seekToRef) — closure effect
+      // nangkep nilai render waktu [player] berubah, dan player baru bisa
+      // fire readyToPlay sebelum re-subscribe. Seek dicoba di SETIAP
+      // readyToPlay sampe posisi BENERAN nempel ke target (landedRef) —
+      // statusChange web flip loading↔readyToPlay pas buffering, dan seek
+      // pertama di canplay awal bisa mental ke 0 lagi; dulu nonce ditandai
+      // done sekali coba → seek gagal = balik ke 0 permanen. Sekarang:
+      // attempted ≠ landed. landedRef yang nentuin selesai.
       // ponytail: kalo seek ternyata > durasi stream baru (file beda potongan),
       // player nge-clamp ke akhir sendiri; ga ada fallback khusus.
       player.addListener('statusChange', payload => {
         // Fallback chain: laporin ready/error per-nonce ke playEpFor
         // (status 'error' = payload.error ada di web; native juga
         // statusChange). Tanpa ini stream yang mati cuma layar kosong.
-        if (payload.status === 'readyToPlay') onReady?.(streamNonce)
-        else if (payload.status === 'error') onError?.(streamNonce, (payload as { error?: { message?: string } }).error?.message || 'player error')
-        if (payload.status !== 'readyToPlay' || !seekTo) return
-        if (seekedNonceRef.current === seekTo.nonce) return
-        seekedNonceRef.current = seekTo.nonce
-        if (seekTo.sec > 5 && Math.abs(player.currentTime - seekTo.sec) > 2) {
-          player.currentTime = Math.min(seekTo.sec, Math.max(player.duration || seekTo.sec, 0))
-          posRef.current = player.currentTime
-        }
-        if (!seekTo.playing) player.pause()
+        const nonce = nonceRef.current
+        if (payload.status === 'readyToPlay') onReady?.(nonce)
+        else if (payload.status === 'error') onError?.(nonce, (payload as { error?: { message?: string } }).error?.message || 'player error')
+        if (payload.status !== 'readyToPlay') return
+        const target = seekToRef.current
+        if (!target || target.nonce !== nonce) return
+        if (landedRef.current === target.nonce) return
+        if (target.sec > 5) {
+          const want = Math.min(target.sec, Math.max(player.duration || target.sec, 0))
+          if (Math.abs(player.currentTime - want) > 2) {
+            player.currentTime = want
+            posRef.current = player.currentTime
+          }
+          // Landed kalo posisi udah deket target SETELAH set; kalo browser
+          // mental balik (moov di belakang), coba lagi di readyToPlay/timeUpdate
+          // berikutnya — jangan tandai done sekarang.
+          if (Math.abs(player.currentTime - want) <= 2) landedRef.current = target.nonce
+        } else landedRef.current = target.nonce
+        if (!target.playing) player.pause()
       }),
       player.addListener('timeUpdate', payload => {
         posRef.current = payload.currentTime
         durRef.current = player.duration || durRef.current
+        // Swap-resolve seek yang mental di readyToPlay pertama: timeUpdate
+        // pertama setelah swap yang posisinya masih jauh dari target → paksa
+        // seek lagi (sekali per event, sampe landed).
+        const target = seekToRef.current
+        if (target && target.nonce === nonceRef.current && landedRef.current !== target.nonce && target.sec > 5) {
+          const want = Math.min(target.sec, Math.max(player.duration || target.sec, 0))
+          if (Math.abs(payload.currentTime - want) > 2) {
+            player.currentTime = want
+          } else landedRef.current = target.nonce
+        }
         sendProgress(payload.currentTime, player.duration)
         // Resume sekali: durasi pertama diketahui + belum pernah seek sesi ini.
         if (!readyRef.current && player.duration > 0) {
@@ -2208,7 +2251,10 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, seeked
             api.historyResume(ctx.provider, ctx.series_url, ctx.ep_url, ctx.ep_index)
               .then(r => {
                 const p = r.position_sec ?? 0
-                if (r.status !== 'completed' && p > 30 && p < player.duration * 0.95 && Math.abs(player.currentTime - p) > 5) {
+                // ponytail: jangan timpa swap-resolve seek yang lagi jalan —
+                // resume position cuma buat play awal episode.
+                const swapping = seekToRef.current && seekToRef.current.nonce === nonceRef.current
+                if (!swapping && r.status !== 'completed' && p > 30 && p < player.duration * 0.95 && Math.abs(player.currentTime - p) > 5) {
                   player.currentTime = p
                   posRef.current = p
                   sentRef.current = -1

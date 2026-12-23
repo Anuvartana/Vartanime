@@ -240,6 +240,25 @@ def _play_direct_url(server_url, label):
   return scraper(server_url)
 
 
+def _stream_headers(url, range_header=None):
+  # Header buat fetch stream final — dipakai _probe_playable DAN
+  # _proxy_stream biar probe nggak false-negative di host yang butuh
+  # Referer khusus (gdplayer/googlevideo 403 tanpa Referer yang bener,
+  # padahal URL-nya sehat pas diputer lewat proxy).
+  # Always keep the browser UA — a bare {'Range': ...} dict replaces
+  # the default headers; CDNs (xtwap et al) 403 requests without a UA.
+  headers = {**HEADERS, **({'Range': range_header} if range_header else {})}
+  if 'gdplayer' in url:
+    headers = {**headers,
+               'Referer': 'https://gdplayer.to/',
+               'Origin': 'https://gdplayer.to'}
+  if 'googlevideo.com' in url:
+    headers = {**headers,
+               'Referer': 'https://youtube.googleapis.com/',
+               'Origin': 'https://youtube.googleapis.com'}
+  return headers
+
+
 def _probe_playable(direct_url):
   # Range-probe URL final sebelum /api/play bilang sukses: scraper bisa
   # balik URL yang upstream-nya mati (vidcache 500, CDN takedown) — tanpa
@@ -248,7 +267,7 @@ def _probe_playable(direct_url):
   # playable; error/status lain = False. HTTPS-only via http_stream
   # (allowlist SSRF di _base._open berlaku).
   try:
-    with http_stream(direct_url, timeout=15, headers={**HEADERS, 'Range': 'bytes=0-0'}) as r:
+    with http_stream(direct_url, timeout=15, headers=_stream_headers(direct_url, 'bytes=0-0')) as r:
       return r.status in (200, 206)
   except Exception:
     return False
@@ -758,19 +777,8 @@ class _Handler(BaseHTTPRequestHandler):
     # forwarded; when upstream serves 206, the browser can seek like the source.
     # Forward client Range → upstream so 206 + seek work (not a full 200).
     range_header = self.headers.get('Range')
-    # Always keep the browser UA — a bare {'Range': ...} dict replaces
-    # the default headers; CDNs (xtwap et al) 403 requests without a UA.
-    proxy_headers = {**HEADERS, **({'Range': range_header} if range_header else {})}
-    if 'gdplayer' in url:
-      proxy_headers = {**proxy_headers,
-                       'Referer': 'https://gdplayer.to/',
-                       'Origin': 'https://gdplayer.to'}
-    if 'googlevideo.com' in url:
-      proxy_headers = {**proxy_headers,
-                       'Referer': 'https://youtube.googleapis.com/',
-                       'Origin': 'https://youtube.googleapis.com'}
     try:
-      up = http_stream(url, timeout=45, headers=proxy_headers)
+      up = http_stream(url, timeout=45, headers=_stream_headers(url, range_header))
     except Exception as e:
       return self._json(502, {'error': f'Stream upstream error: {e}'})
     try:
