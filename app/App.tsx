@@ -946,11 +946,11 @@ function AppInner() {
 
       {view === 'list' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
-          <AlphaGrid onPick={pickAnime} onBack={goHome} />
+          <AlphaGrid onPick={pickAnime} />
         </View>
       ) : view === 'history' ? (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
-          <HistoryView onPickContinue={pickContinue} onOpenAnime={openFromHistory} onBack={goHome} />
+          <HistoryView onPickContinue={pickContinue} onOpenAnime={openFromHistory} />
         </View>
       ) : (
       <ScrollView ref={scrollRef} style={s.scroll} keyboardShouldPersistTaps="handled"
@@ -1626,10 +1626,9 @@ const SORT_MODES = [
 
 interface AlphaGridProps {
   onPick: (item: Item) => void
-  onBack?: () => void
 }
 
-function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
+function AlphaGrid({ onPick }: AlphaGridProps) {
   const { C, s } = useTheme()
   const { width } = useBrk()
   const [sort, setSort] = useState('popular')
@@ -1644,8 +1643,9 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
 
   // grid sizing bareng HomeView (gridLayout)
   const { gap, cardW, cols } = gridLayout(width)
-  const gridStyle = [s.grid, { columnGap: gap, rowGap: gap }]
-  const cardStyle = useMemo(() => ({ width: cardW }), [cardW])
+  // ponytail: gap kolom FlatList numColumns WAJIB columnWrapperStyle — contentContainerStyle
+  // (s.grid flexWrap) di-ignore FlatList, makanya kartu nempel. Row gap: marginBottom kartu.
+  const cardStyle = useMemo(() => ({ width: cardW, marginBottom: gap }), [cardW, gap])
 
   // Reset on sort change
   useEffect(() => {
@@ -1719,13 +1719,8 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
   // Full page: header outside scroll, chips+grid inside scroll
   return (
     <View style={{ flex: 1 }}>
-      {/* Header: back + title in one row */}
+      {/* Header: title in one row */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-        {onBack && (
-          <Pressable onPress={onBack} hitSlop={8} style={{ padding: 4 }}>
-            <Ic.back color={C.fgDim} size={20} />
-          </Pressable>
-        )}
         <Ic.star color={C.primary2} size={18} />
         <Text style={s.sectionTitle}>Daftar Anime</Text>
       </View>
@@ -1736,8 +1731,11 @@ function AlphaGrid({ onPick, onBack }: AlphaGridProps) {
         data={items}
         keyExtractor={(it, i) => it.id ?? it.url ?? String(i)}
         numColumns={cols}
+        // ponytail: contentContainerStyle cuma padding (s.grid marginTop). columnGap di row
+        // wrapper = gap antar kolom; marginBottom kartu = gap antar baris.
+        columnWrapperStyle={{ gap }}
+        contentContainerStyle={{ marginTop: 16, paddingBottom: 24 }}
         style={{ flex: 1 }}
-        contentContainerStyle={gridStyle}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}
         windowSize={7}
@@ -2543,7 +2541,6 @@ function Footer({ onJump, onNavigate }: FooterProps) {
 interface HistoryViewProps {
   onPickContinue: (it: import('./src/api').ContinueItem) => void
   onOpenAnime: (it: import('./src/api').ContinueItem) => void
-  onBack: () => void
 }
 
 type HistDetail = {
@@ -2551,7 +2548,7 @@ type HistDetail = {
   episodes: import('./src/api').EpisodeProgress[]
 }
 
-function HistoryView({ onPickContinue, onOpenAnime, onBack }: HistoryViewProps) {
+function HistoryView({ onPickContinue, onOpenAnime }: HistoryViewProps) {
   const { C, s } = useTheme()
   const [items, setItems] = useState<import('./src/api').HistorySeries[]>([])
   const [loading, setLoading] = useState(true)
@@ -2606,9 +2603,6 @@ function HistoryView({ onPickContinue, onOpenAnime, onBack }: HistoryViewProps) 
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-        <Pressable onPress={onBack} hitSlop={8} style={{ padding: 4 }}>
-          <Ic.back color={C.fgDim} size={20} />
-        </Pressable>
         <Ic.clock color={C.primary2} size={18} />
         <Text style={s.sectionTitle}>Riwayat Nonton</Text>
       </View>
