@@ -93,12 +93,31 @@ export function epMatchesQuery(epTitle: string, idx: number, query: string): boo
   return epTitle.toLowerCase().includes(q)
 }
 
-// episodes + index aslinya (idx kepake buat onPlayEp + badge riwayat, jadi
+// eps + index aslinya (idx kepake buat onPlayEp + badge riwayat, jadi
 // filter tidak boleh buang posisi).
 export function filterEpisodes(episodes: Ep[], query: string): { ep: Ep; i: number }[] {
   return episodes
     .map((ep, i) => ({ ep, i }))
     .filter(({ ep, i }) => epMatchesQuery(ep.title, i, query))
+}
+
+// Urutan tampil TERKECIL DULU (Ep 1 di atas) — daftar dari provider bisa
+// descending (One Piece oploverz). Nomor dari judul (epNumOf); yang nggak
+// kebaca nomornya tetap di urutannya relatif (taro akhir, stabil). Balikin
+// array BARU, jangan mutasi input. PAKE INI di titik masuk (state anime)
+// biar index = urutan tampil = urutan play/next konsisten — bukan cuma
+// pas render (kalau cuma pas render, onPlayEp(i) bisa ngirim episode salah).
+export function sortEpisodesAsc(episodes: Ep[]): Ep[] {
+  return episodes
+    .map((ep, i) => ({ ep, i }))
+    .sort((a, b) => {
+      const na = epNumOf(a.ep.title); const nb = epNumOf(b.ep.title)
+      if (na == null && nb == null) return a.i - b.i
+      if (na == null) return 1
+      if (nb == null) return -1
+      return na - nb || a.i - b.i
+    })
+    .map(x => x.ep)
 }
 
 export const qOf = (label: string) => {

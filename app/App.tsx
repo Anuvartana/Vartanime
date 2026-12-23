@@ -22,7 +22,7 @@ import { Rubik_400Regular } from '@expo-google-fonts/rubik/400Regular'
 import { Rubik_500Medium } from '@expo-google-fonts/rubik/500Medium'
 import { Rubik_600SemiBold } from '@expo-google-fonts/rubik/600SemiBold'
 
-import { api, epNumOf, filterEpisodes, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes } from './src/api'
+import { api, epNumOf, filterEpisodes, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes, sortEpisodesAsc } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -362,7 +362,7 @@ function AppInner() {
     return Promise.all([api.info(url, prov), api.episodes(url, prov)])
       .then(([info, eps]) => {
         snapshotBack()
-        setAnime({ item, provider: prov, url, info: info.info, episodes: eps.episodes })
+        setAnime({ item, provider: prov, url, info: info.info, episodes: sortEpisodesAsc(eps.episodes || []) })
         setView('anime'); setResults(null); setCands(null)
         scrollTop()
         patchLazyPages(prov, url)
@@ -382,7 +382,7 @@ function AppInner() {
   const probeOpen = async (prov: string, url: string): Promise<Omit<AnimeState, 'item' | 'sources'> & { alive: boolean } | null> => {
     try {
       const [info, eps] = await Promise.all([api.info(url, prov), api.episodes(url, prov)])
-      const list = eps.episodes || []
+      const list = sortEpisodesAsc(eps.episodes || [])
       if (!list[0]) return null
       return { provider: prov, url, info: info.info, episodes: list, alive: true }
     } catch { return null }  // provider mati -> bukan pemenang
@@ -433,16 +433,10 @@ function AppInner() {
         const seen = new Set(prev.episodes.map(e => e.url))
         const merged = [...prev.episodes]
         for (const e of fresh) if (!seen.has(e.url)) { seen.add(e.url); merged.push(e) }
-        merged.sort((a, b) => {
-          const na = epNumOf(a.title); const nb = epNumOf(b.title)
-          if (na == null && nb == null) return 0
-          if (na == null) return 1
-          if (nb == null) return -1
-          return na - nb
-        })
+        const sorted = sortEpisodesAsc(merged)
         const pages = new Set(prev.epPagesLoaded || [])
         pages.add(r.page ?? next)
-        return { ...prev, episodes: merged, epPagesLoaded: [...pages].sort((a, b) => a - b),
+        return { ...prev, episodes: sorted, epPagesLoaded: [...pages].sort((a, b) => a - b),
                  epPagesTotal: r.pages_total ?? prev.epPagesTotal }
       })
       // Anchor di sources ikut diperbarui biar playEp matchEp nemu episode baru.
@@ -453,14 +447,7 @@ function AppInner() {
         const sources = prev.sources.map(s => {
           if (s.prov !== prev.provider || s.url !== prev.url) return s
           const extra = fresh.filter(e => !s.eps.some(x => x.url === e.url))
-          const merged = [...s.eps, ...extra]
-          merged.sort((a, b) => {
-            const na = epNumOf(a.title); const nb = epNumOf(b.title)
-            if (na == null && nb == null) return 0
-            if (na == null) return 1
-            if (nb == null) return -1
-            return na - nb
-          })
+          const merged = sortEpisodesAsc([...s.eps, ...extra])
           return { ...s, eps: merged }
         })
         return { ...prev, sources }
@@ -491,7 +478,7 @@ function AppInner() {
         const extra = await Promise.all(targets.map(async t => {
           try {
             const eps = await api.episodes(t.url, t.prov)
-            return eps.episodes?.length ? { prov: t.prov, url: t.url, eps: eps.episodes } : null
+            return eps.episodes?.length ? { prov: t.prov, url: t.url, eps: sortEpisodesAsc(eps.episodes) } : null
           } catch { return null }
         }))
         const all = extra.filter((x): x is SourceEps => x !== null)
@@ -1908,6 +1895,10 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
   const [epQuery, setEpQuery] = useState('')
   useEffect(() => { setEpQuery('') }, [anime.url]) // ganti anime → reset filter
   const filteredEps = useMemo(() => filterEpisodes(episodes, epQuery), [episodes, epQuery])
+  // Filter muncul kalo yang KE-LOAD >24 ATAU totalnya panjang (oploverz lazy:
+  // baru 20 ke-load dari 1180 — gate lama `>24` bikin filter ngumpet di One Piece).
+  // Halaman oploverz 10 eps/halaman → >24 eps ≈ >2 halaman.
+  const showEpFilter = episodes.length > 24 || (anime.epPagesTotal ?? 0) > 2
   // Badge riwayat: ep_index -> progress tersimpan (null = belum pernah).
   const [epProg, setEpProg] = useState<Map<number, import('./src/api').EpisodeProgress>>(new Map())
   useEffect(() => {
@@ -1954,7 +1945,7 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
       </View>
 
       <SectionTitle>Episode</SectionTitle>
-      {episodes.length > 24 && (
+      {showEpFilter && (
         <View style={[s.searchBox, s.epFilterBox]}>
           <Ic.search color={C.muted} size={16} />
           <TextInput value={epQuery} onChangeText={setEpQuery}
@@ -1969,11 +1960,11 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
         </View>
       )}
       {/* eps: auto-fill grid (flex-wrap, min 260px) — semua ukuran layar */}
-      {episodes.length > 24 && epQuery.trim() !== '' && filteredEps.length === 0 ? (
+      {showEpFilter && epQuery.trim() !== '' && filteredEps.length === 0 ? (
         <Text style={[s.hint, { marginTop: 12 }]}>Tidak ada episode yang cocok dengan “{epQuery.trim()}”.</Text>
       ) : (
       <View style={s.eps}>
-        {(episodes.length > 24 ? filteredEps : episodes.map((ep, i) => ({ ep, i }))).map(({ ep, i }) => {
+        {(showEpFilter ? filteredEps : episodes.map((ep, i) => ({ ep, i }))).map(({ ep, i }) => {
           const pr = epProg.get(i)
           return (
             <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => onPlayEp(i)}>
