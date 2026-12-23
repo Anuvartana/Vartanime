@@ -22,7 +22,7 @@ import { Rubik_400Regular } from '@expo-google-fonts/rubik/400Regular'
 import { Rubik_500Medium } from '@expo-google-fonts/rubik/500Medium'
 import { Rubik_600SemiBold } from '@expo-google-fonts/rubik/600SemiBold'
 
-import { api, epNumOf, epTabWindows, filterEpisodes, isMegaOpt, mergeEpisodeLists, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes, sortEpisodesAsc } from './src/api'
+import { api, epNumOf, epTabWindows, filterEpisodes, isMegaOpt, mergeEpisodeLists, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, sanitizeEpQuery, saveLastRes, sortEpisodesAsc } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -1978,10 +1978,10 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
       {showEpFilter && (
         <View style={[s.searchBox, s.epFilterBox]}>
           <Ic.search color={C.muted} size={16} />
-          <TextInput value={epQuery} onChangeText={setEpQuery}
-                     placeholder="Filter episode… (mis. 12, ep 105, 50-75)"
+          <TextInput value={epQuery} onChangeText={t => setEpQuery(sanitizeEpQuery(t))}
+                     placeholder="Filter episode… (mis. 12, 105, 50-75)"
                      placeholderTextColor={C.muted} style={s.searchInput}
-                     keyboardType="default" returnKeyType="done" />
+                     keyboardType="numeric" returnKeyType="done" />
           {epQuery.length > 0 && (
             <Pressable style={s.searchBtn} onPress={() => setEpQuery('')} accessibilityLabel="Hapus filter" hitSlop={6}>
               <Ic.x color={C.fgDim} size={16} />

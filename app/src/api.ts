@@ -71,26 +71,31 @@ export function matchEp(srcEps: Ep[], anchorTitle: string, idx: number): Ep | un
   return srcEps[idx]
 }
 
-// Filter ketik buat episode (anime panjang >24 eps): input kosong = semua;
-// angka polos = prefix nomor ("1" → 1, 10-19, 100…; enak pas lagi ngetik);
-// "ep 12"/"episode 12.5" = exact; "50-75" = range inklusif (urutan kebalik
-// tetap jalan); selain itu = substring judul (case-insensitive). Nomor
-// episode diambil dari judul (epNumOf), fallback posisi/urutan (idx+1) —
-// sama kayak matchEp, special "12.5" ikut kecocok prefix/exact "12"/"12.5".
+// Filter ketik buat episode (anime panjang >24 eps) — ANGKA SAJA:
+// onChangeText di-filter ke [0-9.\-] (huruf/paste teks ketolak di input,
+// bukan cuma keyboard "numeric" yang masih bisa di-bypass paste/drag-drop
+// di web). Query kosong = semua; angka polos = prefix nomor ("1" → 1,
+// 10-19, 100…; enak pas lagi ngetik); "12.5" = exact special; "50-75" =
+// range inklusif (urutan kebalik tetap jalan). Nomor episode diambil dari
+// judul (epNumOf), fallback posisi/urutan (idx+1). Prefix "ep"/substring
+// judul SENGAJA dibuang — Aksa minta angka doang.
+export function sanitizeEpQuery(raw: string): string {
+  return raw.replace(/[^0-9.\-]/g, '')
+}
+
 export function epMatchesQuery(epTitle: string, idx: number, query: string): boolean {
-  const q = query.trim().toLowerCase()
+  const q = sanitizeEpQuery(query.trim())
   if (!q) return true
   const num = epNumOf(epTitle) ?? idx + 1
-  const range = q.match(/^(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)$/)
+  const range = q.match(/^(-?\d+(?:[.,]\d+)?)\s*-\s*(-?\d+(?:[.,]\d+)?)$/)
   if (range) {
     const lo = parseFloat(range[1].replace(',', '.'))
     const hi = parseFloat(range[2].replace(',', '.'))
     return num >= Math.min(lo, hi) && num <= Math.max(lo, hi)
   }
-  const exact = q.match(/^ep(?:isode)?\s*(\d+(?:[.,]\d+)?)$/) || q.match(/^(\d+[.,]\d+)$/)
-  if (exact) return num === parseFloat(exact[1].replace(',', '.'))
+  if (/^\d+[.,]\d+$/.test(q)) return num === parseFloat(q.replace(',', '.'))
   if (/^\d+$/.test(q)) return String(Math.floor(num)).startsWith(q)
-  return epTitle.toLowerCase().includes(q)
+  return false // input cuma "-", "." dst → nggak match apa-apa (filter kosong di UI)
 }
 
 // eps + index aslinya (idx kepake buat onPlayEp + badge riwayat, jadi
