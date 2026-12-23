@@ -193,6 +193,12 @@ function AppInner() {
   // window-nya sesaat).
   const lastResRef = useRef<string | null>(readLastRes())
   const playerRef = useRef<VideoPlayer | null>(null)
+  // Posisi terakhir anime yang lagi ditonton, di RAM aja (buat swap resolusi
+  // + flush pas stop/back): timeUpdate cuma tiap 5s, jadi baca p.currentTime
+  // langsung bisa basi (di web itu value dari mounted <video> — sinkron,
+  // tapi pas unmount pemainnya udah ilang). VideoCore update ini terus-
+  // menerus; changeRes/back baca dari sini, bukan cuma dari player hidup.
+  const livePosRef = useRef<{ sec: number; dur: number; playing: boolean } | null>(null)
   const resKeyRef = useRef<string | null>(null) // ep_url-nya cache resOpts — pindah episode invalidasi
   // Fallback player: stream yang udah di-set lagi error di VideoCore
   // (statusChange 'error' — upstream mati di tengah, mis. vidcache 500).
@@ -897,13 +903,17 @@ function AppInner() {
           // (stream lama udah keganti sih — ponytail: swap optimistik,
           // player error berikutnya masuk resErr buat kandidat berikutnya).
           const p = playerRef.current
-          const sec = p ? p.currentTime : 0
-          const playing = p ? p.playing : true
+          const live = livePosRef.current
+          const sec = p?.currentTime || live?.sec || 0
+          const playing = p ? p.playing : (live?.playing ?? true)
           const nonce = ++streamNonceRef.current
           setStreamNonce(nonce)
           setCurRes(c.label)
           setMegaActive(isMegaOpt(c))
-          setSeekTo({ sec, playing, nonce: Date.now() })
+          // ponytail: seek nonce HARUS sama dengan streamNonce — dulu dipake
+          // Date.now(), VideoCore cocokkan target.nonce !== streamNonce ->
+          // seek ga pernah jalan, stream baru mulai dari 0.
+          setSeekTo({ sec, playing, nonce })
           setStream(next)
           noteResUsed(c.label)
           return
@@ -971,7 +981,7 @@ function AppInner() {
           <PlayerView stream={stream} streamNonce={streamNonce} error={streamError} onBack={() => setView('anime')}
                       episodes={anime?.episodes || []} currentEpIdx={currentEpIdx} onPlayEp={playEp}
                       progressCtx={progressCtx}
-                      seekTo={seekTo} playerRef={playerRef}
+                      seekTo={seekTo} playerRef={playerRef} livePosRef={livePosRef}
                       resOpts={resOpts} curRes={curRes} resBusy={resBusy} resErr={resErr} megaActive={megaActive} megaPct={megaPct}
                       onLoadResOpts={loadResOpts} onChangeRes={changeRes}
                       onPlayerReady={(n) => { playerReadyRef.current = Math.max(playerReadyRef.current, n) }}
@@ -1995,6 +2005,7 @@ interface PlayerViewProps {
   // Ganti resolusi mid-play (lihat changeRes di AppInner).
   seekTo: { sec: number; playing: boolean; nonce: number } | null
   playerRef: RefObject<VideoPlayer | null>
+  livePosRef: RefObject<{ sec: number; dur: number; playing: boolean } | null>
   resOpts: DownloadOpt[] | null
   curRes: string | null
   resBusy: boolean
@@ -2010,7 +2021,7 @@ interface PlayerViewProps {
 }
 
 function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx, onPlayEp, progressCtx,
-                      seekTo, playerRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
+                      seekTo, playerRef, livePosRef, resOpts, curRes, resBusy, resErr, megaActive, megaPct,
                       onLoadResOpts, onChangeRes, onPlayerReady, onPlayerError }: PlayerViewProps) {
   const { C, s } = useTheme()
   const hasPrev = (currentEpIdx ?? 0) > 0
@@ -2059,7 +2070,7 @@ function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx
             </View>
           )
           : <VideoCore key={progressCtx ? progressCtx.ep_url : stream} stream={stream} streamNonce={streamNonce} progressCtx={progressCtx}
-                       seekTo={seekTo} playerRef={playerRef}
+                       seekTo={seekTo} playerRef={playerRef} livePosRef={livePosRef}
                        onReady={onPlayerReady} onError={onPlayerError} />}
       {(loading || error) ? null : (
         <View style={s.resBar}>
@@ -2135,12 +2146,14 @@ function PlayerView({ stream, streamNonce, error, onBack, episodes, currentEpIdx
 }
 
 // VideoWrapper terpisah biar useVideoPlayer (hook) gak pernah conditional.
-function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onReady, onError }: {
+function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, livePosRef, onReady, onError }: {
   stream: string
   streamNonce: number
   progressCtx: ProgressCtx | null
   seekTo: { sec: number; playing: boolean; nonce: number } | null
   playerRef: RefObject<VideoPlayer | null>
+  // Posisi RAM di AppInner (update terus) — sumber detik pas stop/flush.
+  livePosRef: RefObject<{ sec: number; dur: number; playing: boolean } | null>
   onReady?: (nonce: number) => void
   onError?: (nonce: number, msg: string) => void
 }) {
@@ -2172,6 +2185,13 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onRead
   const durRef = useRef(0)
   const sentRef = useRef(-1) // posisi terakhir yang udah dikirim (cegah duplikat)
   const lastSentAtRef = useRef(0)
+  // ponytail: RAM auto-save detik — update livePosRef tiap timeUpdate/pause
+  // dari p.currentTime/player.playing LANGSUNG (bukan payload basi 5s).
+  // changeRes/back/flush baca dari sini walau player udah unmount.
+  const syncLive = useCallback(() => {
+    const sec = player.currentTime || posRef.current
+    livePosRef.current = { sec, dur: player.duration || durRef.current, playing: player.playing }
+  }, [player, livePosRef])
 
   // Kirim progress ke backend; best-effort (gagal jaringan = diam aja,
   // posisi terakhir tetap aman di flush berikutnya).
@@ -2232,6 +2252,7 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onRead
       player.addListener('timeUpdate', payload => {
         posRef.current = payload.currentTime
         durRef.current = player.duration || durRef.current
+        syncLive()
         // Swap-resolve seek yang mental di readyToPlay pertama: timeUpdate
         // pertama setelah swap yang posisinya masih jauh dari target → paksa
         // seek lagi (sekali per event, sampe landed).
@@ -2264,14 +2285,16 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onRead
         }
       }),
       player.addListener('playToEnd', () => {
+        syncLive()
         sendProgress(player.duration, player.duration, true)
       }),
       player.addListener('playingChange', payload => {
+        syncLive()
         if (!payload.isPlaying) sendProgress(posRef.current, durRef.current, true)
       }),
     ]
     return () => { subs.forEach(s2 => s2.remove()) }
-  }, [player, sendProgress])
+  }, [player, sendProgress, syncLive])
 
   // ponytail: autoplay sesungguhnya di sini, BUKAN di setup callback
   // useVideoPlayer (di web itu no-op sebelum element mount — lihat komentar
@@ -2291,7 +2314,13 @@ function VideoCore({ stream, streamNonce, progressCtx, seekTo, playerRef, onRead
   }, [player])
 
   // Flush terakhir pas unmount/pindah episode (VideoCore di-remount per ep_url).
-  useEffect(() => () => { sendProgress(posRef.current, durRef.current, true) }, [sendProgress])
+  // Baca RAM dulu — posRef bisa basi kalo timeUpdate terakhir >5s lalu, dan
+  // playerRef udah nunjuk player baru/kosong pas unmount karena swap.
+  useEffect(() => () => {
+    syncLive()
+    const live = livePosRef.current
+    sendProgress(live?.sec ?? posRef.current, live?.dur ?? durRef.current, true)
+  }, [sendProgress, syncLive, livePosRef])
 
   // ponytail: fullscreenOptions.orientation='landscape' udah bikin native
   // (Android FullscreenPlayerActivity / iOS AVPlayerViewController) langsung
