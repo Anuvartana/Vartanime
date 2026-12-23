@@ -1905,7 +1905,7 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
       <View style={[s.detailHero, desktop ? { flexDirection: 'row', alignItems: 'flex-start' } : { flexDirection: 'column' }]}>
         <LinearGradient colors={[C.card, C.bg2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
         <View style={[s.detailPosterWrap, desktop && { width: 220, alignItems: 'flex-start' }]}>
-          <View style={[s.detailPoster, s.detailPosterPh, desktop && { width: 220, maxWidth: 220 }]}>
+          <View style={[s.detailPoster, s.detailPosterPh, desktop && { width: 220, height: 330 }]}>
             {(item.image_full || item.image || info.image)
               ? <View onPointerEnter={() => setDetailHovered(true)} onPointerLeave={() => setDetailHovered(false)} style={StyleSheet.absoluteFill}>
                   <Image source={{ uri: item.image_full || item.image || info.image }} contentFit="cover" transition={300} blurRadius={item.blur_cover && !detailHovered ? 18 : 0} style={StyleSheet.absoluteFill} />

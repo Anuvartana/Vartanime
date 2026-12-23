@@ -54,6 +54,9 @@ export function computeUi(width: number, desktop: boolean): UiScale {
 
 export function createStyles(C: Theme, ui: UiScale) {
   const k = ui.k
+  // Lebar cover detail — numerik eksplisit (bukan % + aspectRatio): di parent
+  // alignItems:'center' lebarnya shrink-to-fit, % jadi circular dan cover gepeng.
+  const detailPosterW = Math.min(240, Math.max(150, ui.cw * 0.55))
   return StyleSheet.create({
   // ── Root ──────────────────────────────────────────────
   app: { flex: 1, backgroundColor: C.bg },
@@ -259,7 +262,8 @@ export function createStyles(C: Theme, ui: UiScale) {
   },
   detailPosterWrap: { alignItems: 'center' },
   detailPoster: {
-    width: '100%', maxWidth: Math.min(240, Math.max(150, ui.cw * 0.55)), aspectRatio: 2 / 3, borderRadius: R.lg, overflow: 'hidden',
+    // ponytail: width+height numerik, jangan %/aspectRatio — parent shrink-to-fit bikin gepeng
+    width: Math.round(detailPosterW), height: Math.round(detailPosterW * 1.5), borderRadius: R.lg, overflow: 'hidden',
     borderWidth: 1, borderColor: C.border,
     boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
     elevation: 10,
