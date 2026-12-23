@@ -120,6 +120,49 @@ export function sortEpisodesAsc(episodes: Ep[]): Ep[] {
     .map(x => x.ep)
 }
 
+// Gabungan SEMUA provider buat list tampil: dedupe per kunci episode
+// (nomor judul kalau kebaca, else URL), prioritas urutan pool (anchor
+// pemenang selalu di depan di `sources`, jadi anchor menang). Kenapa perlu:
+// pemenang otakudesu One Piece cuma nyimpen 1100-1181 (84 eps) — Ep 1-1099
+// cuma ada di animasu/oploverz/nimegami, jadi list tampil harus union,
+// bukan list pemenang doang. Episode hasil merge URL-nya dari provider
+// sumbernya sendiri; playEpFor tetap scrape downloads semua provider via
+// `sources` + matchEp, jadi klik episode aman.
+//
+// ⚠️ UNCROSSABLE: URL hasil merge BISA dari provider lain. JANGAN pernah
+// panggil api.downloads(ep.url, winnerProv) fallback di playEpFor pakai
+// URL hasil merge — server.py _same_host() nolak beda host (400). Fallback
+// downloads WAJIB pakai (ep.url, provAsli) pasangan kodim. Lihat
+// playEpFor/loadResOpts — mereka pakai mergedDownloads dulu, fallback
+// cuma jalan kalau merged kosong, dan merged kosong = semua provider
+// gagal scrape, jadi fallback winner-downloads(ep.url) pun bakal 400
+// buat episode dari provider lain. Amanin: fallback harus resolve prov
+// dari `sources` yang URL-nya match ep.url persis.
+export function mergeEpisodeLists(sources: SourceEps[]): Ep[] {
+  const byKey = new Map<string, Ep>()
+  for (const s of sources) {
+    for (const ep of sortEpisodesAsc(s.eps)) {
+      const n = epNumOf(ep.title)
+      const key = n != null ? `n:${n}` : `u:${ep.url}`
+      if (!byKey.has(key)) byKey.set(key, ep)
+    }
+  }
+  return sortEpisodesAsc([...byKey.values()])
+}
+
+// Pecah list (yang udah ascending) jadi tab per K chunk CONSECUTIVE —
+// chunk dari INDEX, bukan dari nomor episode mentah: daftar bisa bolong
+// (missing number) atau ada special 12.5 yang bikin nomor tab labelnya
+// meleset dari isi. Return window index; caller pakai buat slice.
+export function epTabWindows(total: number, perTab = 50): { start: number; end: number; label: string }[] {
+  const out: { start: number; end: number; label: string }[] = []
+  for (let s = 0; s < total; s += perTab) {
+    const e = Math.min(total, s + perTab) - 1 // inklusif
+    out.push({ start: s, end: e, label: `${s + 1}-${e + 1}` })
+  }
+  return out
+}
+
 export const qOf = (label: string) => {
   const m = label.match(/^\[(\d+)p\]/i)
   return m ? parseInt(m[1], 10) : 0

@@ -22,7 +22,7 @@ import { Rubik_400Regular } from '@expo-google-fonts/rubik/400Regular'
 import { Rubik_500Medium } from '@expo-google-fonts/rubik/500Medium'
 import { Rubik_600SemiBold } from '@expo-google-fonts/rubik/600SemiBold'
 
-import { api, epNumOf, filterEpisodes, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes, sortEpisodesAsc } from './src/api'
+import { api, epNumOf, epTabWindows, filterEpisodes, isMegaOpt, mergeEpisodeLists, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes, sortEpisodesAsc } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -430,13 +430,14 @@ function AppInner() {
       if (!fresh.length) return
       setAnime(prev => {
         if (!prev || prev.url !== st.url || prev.provider !== st.provider) return prev
-        const seen = new Set(prev.episodes.map(e => e.url))
-        const merged = [...prev.episodes]
-        for (const e of fresh) if (!seen.has(e.url)) { seen.add(e.url); merged.push(e) }
-        const sorted = sortEpisodesAsc(merged)
         const pages = new Set(prev.epPagesLoaded || [])
         pages.add(r.page ?? next)
-        return { ...prev, episodes: sorted, epPagesLoaded: [...pages].sort((a, b) => a - b),
+        // Re-merge dari `sources` kalau ada (union anchor-win + provider
+        // lain) supaya episode tengah dari oploverz nggak ngilang dari list
+        // tampil cuma karena episodes winner doang yang di-merge. Anchor di
+        // sources ikut fresh di bawah (update kedua).
+        const mergedEps = prev.sources?.length ? mergeEpisodeLists(prev.sources) : sortEpisodesAsc([...prev.episodes, ...fresh.filter(e => !prev.episodes.some(x => x.url === e.url))])
+        return { ...prev, episodes: mergedEps, epPagesLoaded: [...pages].sort((a, b) => a - b),
                  epPagesTotal: r.pages_total ?? prev.epPagesTotal }
       })
       // Anchor di sources ikut diperbarui biar playEp matchEp nemu episode baru.
@@ -484,8 +485,12 @@ function AppInner() {
         const all = extra.filter((x): x is SourceEps => x !== null)
         if (!all.length) return null
         const full = [anchor, ...all]
+        // List tampil = union semua provider (winner otakudesu One Piece
+        // cuma 1100-1181; Ep 1-1099 ada di provider lain). `sources` tetep
+        // per-provider buat mergedDownloads/matchEp di playEpFor.
+        const mergedEps = mergeEpisodeLists(full)
         setAnime(prev => prev && prev.url === st.url && prev.provider === st.provider
-          ? { ...prev, sources: full } : prev)
+          ? { ...prev, sources: full, episodes: mergedEps } : prev)
         return full
       } catch { return null }
     })()
@@ -578,8 +583,10 @@ function AppInner() {
               ...filled.filter(s => !(s.prov === win.provider && s.url === win.url)),
             ]
             if (ordered.length > 1) {
+              // episodes = union semua provider yang udah settle (Ep 1-1099
+              // dari provider kalah ikut masuk list tampil).
               setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider
-                ? { ...prev, sources: ordered } : prev)
+                ? { ...prev, sources: ordered, episodes: mergeEpisodeLists(ordered) } : prev)
             }
             return ordered
           }
@@ -596,7 +603,7 @@ function AppInner() {
         })()
         enrichPromiseRef.current = enrichFromProbes
         enrichFromProbes.then(full => {
-          if (full) setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider && !prev.sources?.length ? { ...prev, sources: full } : prev)
+          if (full) setAnime(prev => prev && prev.url === win.url && prev.provider === win.provider && !prev.sources?.length ? { ...prev, sources: full, episodes: mergeEpisodeLists(full) } : prev)
         }).catch(() => {}).finally(() => { if (enrichPromiseRef.current === enrichFromProbes) enrichPromiseRef.current = null })
         openAnime(item, winRest)
         patchLazyPages(winRest.provider, winRest.url)
@@ -792,8 +799,15 @@ function AppInner() {
         return false
       }
       const base = st.sources?.length ? st.sources : [anchor]
+      // URL ep hasil union bisa dari provider lain — fallback downloads
+      // WAJIB pasangan (url, prov pemilik url): server _same_host nolak
+      // beda host (400). Resolve prov dari sources yang eps-nya match url.
+      const provOf = (s: SourceEps[]): string => {
+        const hit = s.find(x => x.eps.some(e => e.url === ep.url))
+        return hit ? hit.prov : st.provider
+      }
       let merged = await mergedDownloads(base, idx, ep)
-      let opts = merged.length ? merged : (await api.downloads(ep.url, st.provider)).options
+      let opts = merged.length ? merged : (await api.downloads(ep.url, provOf(base))).options
       if (opts.length && await tryPlay(opts)) return
       // Fase 2: fase 1 kosong/gagal semua → enrich penuh, scrape semua.
       const full = await ensureSources(st)
@@ -801,7 +815,7 @@ function AppInner() {
         full.every((s, i) => s.prov === base[i].prov && s.url === base[i].url)
       if (!sameAsBase) {
         merged = await mergedDownloads(full, idx, ep)
-        opts = merged.length ? merged : opts
+        opts = merged.length ? merged : (await api.downloads(ep.url, provOf(full))).options
         if (opts.length && await tryPlay(opts)) return
       }
       setStreamError(opts.length ? 'Semua server gagal. Coba lagi nanti.' : 'Tidak ada server tersedia')
@@ -830,7 +844,10 @@ function AppInner() {
     try {
       const srcs = await ensureSources(anime)
       const merged = await mergedDownloads(srcs, currentEpIdx, ep)
-      const opts = (merged.length ? merged : (await api.downloads(ep.url, anime.provider)).options)
+      // ep.url hasil union bisa dari provider lain — fallback downloads
+      // wajib pasangan (url, prov pemilik url), server _same_host nolak 400.
+      const ownerProv = srcs.find(x => x.eps.some(e => e.url === ep.url))?.prov ?? anime.provider
+      const opts = (merged.length ? merged : (await api.downloads(ep.url, ownerProv)).options)
         .filter(o => !/mkv/i.test(o.label))
       if (resKeyRef.current === ep.url) setResOpts(opts)
     } catch { if (resKeyRef.current === ep.url) setResOpts([]) }
@@ -1893,8 +1910,21 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
   const title = info.title || item.title || ''
   // Filter ketik episode — cuma buat anime panjang (>24 eps). Kosong = semua.
   const [epQuery, setEpQuery] = useState('')
-  useEffect(() => { setEpQuery('') }, [anime.url]) // ganti anime → reset filter
+  const [epTab, setEpTab] = useState(0)
+  useEffect(() => { setEpQuery(''); setEpTab(0) }, [anime.url]) // ganti anime → reset filter+tab
   const filteredEps = useMemo(() => filterEpisodes(episodes, epQuery), [episodes, epQuery])
+  // Tab per 50 episode (index chunk, bukan nomor mentah): One Piece union
+  // 1181 eps = 24 tab, nggak numpuk semua di 1 scroll. Filter ketik nyari
+  // ke SELURUH range; pas ada query tabnya ngumpet (hasil filter lintas tab).
+  const epWindows = useMemo(() => epTabWindows(episodes.length, 50), [episodes.length])
+  const useTabs = episodes.length > 50
+  const activeTab = Math.min(Math.max(epTab, 0), Math.max(0, epWindows.length - 1))
+  const tabEps = useMemo(() => {
+    if (!useTabs) return episodes.map((ep, i) => ({ ep, i }))
+    const w = epWindows[activeTab]
+    return w ? episodes.slice(w.start, w.end + 1).map((ep, k) => ({ ep, i: w.start + k })) : []
+  }, [episodes, useTabs, epWindows, activeTab])
+  const searching = epQuery.trim() !== ''
   // Filter muncul kalo yang KE-LOAD >24 ATAU totalnya panjang (oploverz lazy:
   // baru 20 ke-load dari 1180 — gate lama `>24` bikin filter ngumpet di One Piece).
   // Halaman oploverz 10 eps/halaman → >24 eps ≈ >2 halaman.
@@ -1959,12 +1989,31 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
           )}
         </View>
       )}
+      {useTabs && !searching && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0, marginBottom: 4 }}>
+          <View style={s.chips}>
+            {epWindows.map((w, ti) => {
+              const on = ti === activeTab
+              return (
+                <Pressable key={w.label} onPress={() => setEpTab(ti)}
+                           style={[s.chip, on && { boxShadow: '0 4px 16px rgba(2,132,199,0.4)' }]}
+                           accessibilityRole="button" accessibilityState={{ selected: on }}>
+                  {on && (
+                    <LinearGradient colors={[C.primary, C.primaryV2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { zIndex: -1 }]} />
+                  )}
+                  <Text style={on ? s.chipOnText : s.chipText}>{w.label}</Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        </ScrollView>
+      )}
       {/* eps: auto-fill grid (flex-wrap, min 260px) — semua ukuran layar */}
       {showEpFilter && epQuery.trim() !== '' && filteredEps.length === 0 ? (
         <Text style={[s.hint, { marginTop: 12 }]}>Tidak ada episode yang cocok dengan “{epQuery.trim()}”.</Text>
       ) : (
       <View style={s.eps}>
-        {(showEpFilter ? filteredEps : episodes.map((ep, i) => ({ ep, i }))).map(({ ep, i }) => {
+        {(searching ? filteredEps : (useTabs ? tabEps : episodes.map((ep, i) => ({ ep, i })))).map(({ ep, i }) => {
           const pr = epProg.get(i)
           return (
             <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => onPlayEp(i)}>
