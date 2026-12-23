@@ -116,6 +116,8 @@ export function createStyles(C: Theme, ui: UiScale) {
     width: 32, height: 32, borderRadius: 16,
     alignItems: 'center', justifyContent: 'center',
   },
+  // Filter episode ketik (anime >24 eps) — box search yang sama, jarak ke grid di bawahnya
+  epFilterBox: { marginTop: 12, marginBottom: 16, maxWidth: 480 },
 
   // ── Bottom nav (mobile) + sub-tabs ────────────────────
   // ponytail: paddingBottom fixed, no safe-area dep — kalo gesture-bar HP

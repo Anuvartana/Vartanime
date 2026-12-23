@@ -22,7 +22,7 @@ import { Rubik_400Regular } from '@expo-google-fonts/rubik/400Regular'
 import { Rubik_500Medium } from '@expo-google-fonts/rubik/500Medium'
 import { Rubik_600SemiBold } from '@expo-google-fonts/rubik/600SemiBold'
 
-import { api, epNumOf, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes } from './src/api'
+import { api, epNumOf, filterEpisodes, isMegaOpt, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, saveLastRes } from './src/api'
 import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
@@ -1904,6 +1904,10 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
   const item = anime.item || ({} as Item)
   const { info, episodes, provider } = anime
   const title = info.title || item.title || ''
+  // Filter ketik episode — cuma buat anime panjang (>24 eps). Kosong = semua.
+  const [epQuery, setEpQuery] = useState('')
+  useEffect(() => { setEpQuery('') }, [anime.url]) // ganti anime → reset filter
+  const filteredEps = useMemo(() => filterEpisodes(episodes, epQuery), [episodes, epQuery])
   // Badge riwayat: ep_index -> progress tersimpan (null = belum pernah).
   const [epProg, setEpProg] = useState<Map<number, import('./src/api').EpisodeProgress>>(new Map())
   useEffect(() => {
@@ -1950,9 +1954,26 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
       </View>
 
       <SectionTitle>Episode</SectionTitle>
+      {episodes.length > 24 && (
+        <View style={[s.searchBox, s.epFilterBox]}>
+          <Ic.search color={C.muted} size={16} />
+          <TextInput value={epQuery} onChangeText={setEpQuery}
+                     placeholder="Filter episode… (mis. 12, ep 105, 50-75)"
+                     placeholderTextColor={C.muted} style={s.searchInput}
+                     keyboardType="default" returnKeyType="done" />
+          {epQuery.length > 0 && (
+            <Pressable style={s.searchBtn} onPress={() => setEpQuery('')} accessibilityLabel="Hapus filter" hitSlop={6}>
+              <Ic.x color={C.fgDim} size={16} />
+            </Pressable>
+          )}
+        </View>
+      )}
       {/* eps: auto-fill grid (flex-wrap, min 260px) — semua ukuran layar */}
+      {episodes.length > 24 && epQuery.trim() !== '' && filteredEps.length === 0 ? (
+        <Text style={[s.hint, { marginTop: 12 }]}>Tidak ada episode yang cocok dengan “{epQuery.trim()}”.</Text>
+      ) : (
       <View style={s.eps}>
-        {episodes.map((ep, i) => {
+        {(episodes.length > 24 ? filteredEps : episodes.map((ep, i) => ({ ep, i }))).map(({ ep, i }) => {
           const pr = epProg.get(i)
           return (
             <Pressable key={ep.url} style={({ pressed }) => [s.ep, pressed && { backgroundColor: C.card2 }]} onPress={() => onPlayEp(i)}>
@@ -1967,6 +1988,7 @@ function AnimeView({ anime, onPlayEp, onBack, onLoadMoreEpisodes, epLoadingMore 
           )
         })}
       </View>
+      )}
       {(() => {
         // Tombol lazy walk: cuma muncul kalo ada halaman tengah yang belum
         // ke-load (oploverz page1+last doang di awal). Halaman 1 & terakhir
