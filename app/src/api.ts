@@ -273,6 +273,23 @@ export interface Job {
   error?: string
 }
 
+export interface UpdateInfo {
+  version?: string
+  current?: string
+  update_available?: boolean
+  notes?: string | null
+  size?: number
+  platform?: string
+  error?: string | null
+}
+
+export interface UpdateJob {
+  status: string // idle|running|done|failed
+  done: number
+  total: number
+  error?: string | null
+}
+
 export interface PlayResp {
   stream?: string | null
   error?: string
@@ -439,4 +456,10 @@ export const api = {
       `/api/history/resume?provider=${provider}&series_url=${encodeURIComponent(seriesUrl)}&ep_url=${encodeURIComponent(epUrl)}${epIndex !== undefined ? '&ep_index=' + epIndex : ''}`),
   historyClear: (seriesId?: number) =>
     post<{ ok: boolean }>('/api/history/clear', seriesId === undefined ? {} : { series_id: seriesId }),
+  // In-app updater (GitHub Release): cek status, mulai download, poll job,
+  // apply (windows: ganti exe + restart; android: installer sistem).
+  updateStatus: () => get<UpdateInfo>('/api/update'),
+  updateStart: () => post<{ ok: boolean; error?: string }>('/api/update/start', {}),
+  updateJob: () => get<{ job: UpdateJob }>('/api/update/job'),
+  updateApply: () => post<{ ok: boolean; error?: string; restarting?: boolean; installing?: boolean }>('/api/update/apply', {}),
 }

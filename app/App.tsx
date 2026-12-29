@@ -23,7 +23,7 @@ import { Rubik_500Medium } from '@expo-google-fonts/rubik/500Medium'
 import { Rubik_600SemiBold } from '@expo-google-fonts/rubik/600SemiBold'
 
 import { api, epNumOf, epTabWindows, filterEpisodes, isMegaOpt, mergeEpisodeLists, mergedDownloads, playOrder, readLastRes, resChangeOrder, resolveBase, sanitizeEpQuery, saveLastRes, sortEpisodesAsc } from './src/api'
-import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps } from './src/api'
+import type { AnimeInfo, DownloadOpt, Ep, Item, Job, SourceEps, UpdateInfo, UpdateJob } from './src/api'
 import { Ic } from './src/icons'
 import { F, THEME_KEY, readThemeAsync, storage, themes } from './src/theme'
 import type { Theme, ThemeName } from './src/theme'
@@ -213,6 +213,9 @@ function AppInner() {
   const [progressCtx, setProgressCtx] = useState<ProgressCtx | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // In-app updater: cek sekali pas mount; kalau ada versi baru → modal.
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [updateJob, setUpdateJob] = useState<UpdateJob | null>(null)
   const scrollRef = useRef<ScrollView>(null)
   // Enrich background yang lagi jalan buat anime yang lagi kebuka — dipinjam
   // `pick`/`playEp` biar episode yang diklik cepat tetap ikut plugin lain.
@@ -262,6 +265,16 @@ function AppInner() {
     api.discover('season').then(r => alive && setSeasonal(r.items ?? [])).catch(() => {})
     api.discover('latest').then(r => alive && setLatest(r.items ?? [])).catch(() => {})
     api.discover('genres').then(r => alive && setGenres(['Semua', ...(r.genres ?? [])])).catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  // In-app updater: cek versi sekali pas mount (backend nge-cache 1 jam).
+  // Ada versi baru → modal. Offline/error → diam (updateInfo null).
+  useEffect(() => {
+    let alive = true
+    api.updateStatus()
+      .then(r => { if (alive && r.update_available) setUpdateInfo(r) })
+      .catch(() => {})
     return () => { alive = false }
   }, [])
 
@@ -1041,6 +1054,12 @@ function AppInner() {
       )}
 
       <JobToasts />
+
+      {updateInfo && (
+        <UpdateModal info={updateInfo} job={updateJob}
+                     onJob={setUpdateJob}
+                     onClose={() => { setUpdateInfo(null); setUpdateJob(null) }} />
+      )}
     </View>
   )
 }
@@ -2475,6 +2494,140 @@ function pct(j: Job) {
 function pctWidth(j: Job): `${number}%` {
   const done = j.total ? Math.min(1, j.done / j.total) : 0
   return `${Math.round(done * 100)}%`
+}
+
+/* ── Update modal ───────────────────────────────────────── */
+
+function fmtSize(n?: number) {
+  if (!n) return ''
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.round(n / 1000)} KB`
+}
+
+interface UpdateModalProps {
+  info: UpdateInfo
+  job: UpdateJob | null
+  onJob: (j: UpdateJob | null) => void
+  onClose: () => void
+}
+
+// Modal update: tombol "Update sekarang" → backend download (bukan browser)
+// → poll /api/update/job → done → POST /api/update/apply (windows: restart
+// sendiri; android: installer sistem kebuka). Tutup = sekarang enggak.
+function UpdateModal({ info, job, onJob, onClose }: UpdateModalProps) {
+  const { C, s } = useTheme()
+  const [err, setErr] = useState<string | null>(null)
+  const [applied, setApplied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const stopPoll = () => { if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null } }
+
+  const poll = useCallback(async () => {
+    try {
+      const r = await api.updateJob()
+      onJob(r.job)
+      if (r.job.status === 'running') {
+        timerRef.current = setTimeout(poll, 1200)
+      } else if (r.job.status === 'failed') {
+        setErr(r.job.error || 'Download gagal.')
+      }
+    } catch {
+      timerRef.current = setTimeout(poll, 3000)
+    }
+  }, [onJob])
+
+  useEffect(() => () => stopPoll(), [])
+
+  const start = async () => {
+    setErr(null)
+    onJob({ status: 'running', done: 0, total: info.size || 0 })
+    try {
+      await api.updateStart()
+      poll()
+    } catch (e) {
+      setErr(eMsg(e))
+      onJob(null)
+    }
+  }
+
+  const apply = async () => {
+    setErr(null)
+    try {
+      const r = await api.updateApply()
+      if (r.ok) setApplied(true)
+      else setErr(r.error || 'Gagal memasang update.')
+    } catch (e) {
+      setErr(eMsg(e))
+    }
+  }
+
+  const running = job?.status === 'running'
+  const done = job?.status === 'done'
+  const failed = job?.status === 'failed'
+  const pctDone = job?.total ? Math.round((job.done / job.total) * 100) : 0
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={running ? undefined : onClose}>
+      <Pressable style={s.modalOverlay} onPress={running ? undefined : onClose}>
+        <Pressable style={s.modalCard} onPress={() => {}}>
+          <View style={s.optsHead}>
+            <Text style={s.optsTitle} numberOfLines={1}>Update tersedia</Text>
+            {!running && !applied && (
+              <Pressable style={s.iconBtn} onPress={onClose} hitSlop={8} accessibilityLabel="Tutup">
+                <Ic.x color={C.fgDim} size={16} />
+              </Pressable>
+            )}
+          </View>
+
+          <Text style={s.hint}>
+            v{info.current} → v{info.version}
+            {info.size ? ` · ${fmtSize(info.size)}` : ''}
+          </Text>
+          {!!info.notes && (
+            <Text style={[s.hint, { marginTop: 8 }]} numberOfLines={6}>{info.notes}</Text>
+          )}
+
+          {running && (
+            <View style={{ marginTop: 16 }}>
+              <View style={s.bar}>
+                <LinearGradient colors={[C.primary, C.accent]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                                style={[s.barFill, { width: `${pctDone}%` as `${number}%` }]} />
+              </View>
+              <Text style={[s.dim, { marginTop: 8 }]}>
+                Mengunduh… {job?.total ? `${fmtSize(job.done)} / ${fmtSize(job.total)} (${pctDone}%)` : '…'}
+              </Text>
+            </View>
+          )}
+
+          {!!(err || failed) && (
+            <Text style={[s.badText, { marginTop: 12 }]}>{err || job?.error}</Text>
+          )}
+
+          {applied && (
+            <Text style={[s.hint, { marginTop: 16 }]}>
+              {info.platform === 'android'
+                ? 'Installer sistem udah kebuka. Selesaikan instalasi di sana — app bakal ke-update.'
+                : 'App bakal restart dengan versi baru sebentar lagi…'}
+            </Text>
+          )}
+
+          <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
+            {!applied && !done && !running && (
+              <>
+                <Btn ghost small onPress={onClose}>Nanti aja</Btn>
+                <Btn primary small onPress={start}>Update sekarang</Btn>
+              </>
+            )}
+            {done && !applied && (
+              <Btn primary small onPress={apply}>
+                {info.platform === 'android' ? 'Install APK' : 'Pasang & restart'}
+              </Btn>
+            )}
+            {applied && <Btn ghost small onPress={onClose}>Tutup</Btn>}
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  )
 }
 
 interface FooterProps {

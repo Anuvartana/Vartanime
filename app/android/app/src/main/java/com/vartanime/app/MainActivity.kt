@@ -15,13 +15,24 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
 class MainActivity : ReactActivity() {
+  companion object {
+    @Volatile var instance: MainActivity? = null
+      private set
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    instance = this
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     startPythonBackend();
     super.onCreate(null)
+  }
+
+  override fun onDestroy() {
+    if (instance === this) instance = null
+    super.onDestroy()
   }
 
   // Start the embedded Python backend (127.0.0.1:8756) in this process.

@@ -26,6 +26,7 @@ from .resolve import candidates as _resolve_candidates, resolve as _resolve_urls
 from .ext import berkasdrive, blogger, filedon, gdrive, megaNZ, pdrain, yourupload
 from .ext.megaNZ import _is_faststart, _mega_fid, _moov_complete
 from .plugins._base import HEADERS, http_download, http_stream, resolve_url
+from . import update as _update
 
 _DL_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
 # Embedded player (Kotlin/JavaFX) cache: downloads the full file first — MP4
@@ -428,6 +429,8 @@ class _Handler(BaseHTTPRequestHandler):
       return self._history_detail(parse_qs(p.query))
     if p.path == '/api/history/resume':
       return self._history_resume(parse_qs(p.query))
+    if p.path.startswith('/api/update'):
+      return self._json(200, _update.status())
     if p.path.startswith('/api/'):
       return self._api(p.path, parse_qs(p.query))
     self._static(p.path)
@@ -446,6 +449,18 @@ class _Handler(BaseHTTPRequestHandler):
       return self._history_progress(self._body())
     if p.path == '/api/history/clear':
       return self._history_clear(self._body())
+    if p.path == '/api/update/start':
+      try:
+        return self._json(200, _update.start_update())
+      except Exception as e:
+        return self._err(e)
+    if p.path == '/api/update/apply':
+      try:
+        return self._json(200, _update.apply())
+      except Exception as e:
+        return self._err(e)
+    if p.path == '/api/update/job':
+      return self._json(200, {'job': _update.job()})
     self._json(404, {'error': 'not found'})
 
   def do_OPTIONS(self):

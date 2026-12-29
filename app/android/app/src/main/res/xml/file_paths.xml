@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- APK update didownload backend ke TMPDIR (= filesDir di Android,
+         lihat backend_launcher.py) → cache-path + files-path sama-sama
+         diizinkan. paths lain sengaja nggak dibuka ke installer. -->
+    <cache-path name="updates" path="."/>
+    <files-path name="updates_files" path="."/>
+</paths>
