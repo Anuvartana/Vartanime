@@ -1,0 +1,256 @@
+# Build + publish Vartanime: EXE (windows) dan APK (ubuntu) dari tag v*.
+# Trigger: push tag v1.2.3, atau manual (workflow_dispatch) — manual
+# mode bikin tag dari commit yang lagi di-checkout, draft opsional.
+# Notes rilis dibaca dari file ini (.github/release-notes.md); SHA256
+# dihitung di runner dari file hasil build, bukan dari lokal.
+name: Build & Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag rilis, mis. v1.0.3'
+        required: true
+        type: string
+      draft:
+        description: 'Draf dulu (belum publish)?'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  exe:
+    name: Build EXE (windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Versi dari pyproject
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pyproject.toml -Pattern '^version = "(.*?)"').Matches[0].Groups[1].Value
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install deps
+        run: |
+          npm ci --prefix app
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install "pywebview>=6.2.1" "pyinstaller>=6.22.2"
+
+      - name: Build web UI
+        working-directory: app
+        run: npx expo export --platform web
+
+      - name: Build Vartanime.exe
+        run: python build_exe.py
+
+      - name: Smoke — headless + /api/update
+        shell: pwsh
+        env:
+          EXPECTED: ${{ steps.ver.outputs.version }}
+        run: |
+          $exe = Start-Process -FilePath .\dist\Vartanime.exe -ArgumentList '--headless' -PassThru -WindowStyle Hidden
+          try {
+            $ok = $null
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 2
+              try {
+                $r = Invoke-RestMethod http://127.0.0.1:8756/api/update -TimeoutSec 5
+                if ($r.current) { $ok = $r; break }
+              } catch {}
+            }
+            if (-not $ok) { throw 'exe headless nggak jawab /api/update' }
+            Write-Host "current=$($ok.current) platform=$($ok.platform)"
+            if ($ok.current -ne $env:EXPECTED) { throw "versi exe ($($ok.current)) nggak cocok tag ($env:EXPECTED)" }
+          } finally {
+            Stop-Process -Id $exe.Id -Force -ErrorAction SilentlyContinue
+            Get-Process -Name Vartanime -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: SHA256
+        shell: pwsh
+        run: |
+          (Get-FileHash dist\Vartanime.exe -Algorithm SHA256).Hash.ToLower() | Out-File dist\Vartanime.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: |
+            dist/Vartanime.exe
+            dist/Vartanime.exe.sha256
+          if-no-files-found: error
+
+  apk:
+    name: Build APK (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Chaquopy host python (PATH shim — symlink ke python3.13 di runner)
+        run: |
+          mkdir -p "$RUNNER_TEMP/chaquopy-shim"
+          ln -sf "$(which python3.13)" "$RUNNER_TEMP/chaquopy-shim/python3.13"
+          ln -sf "$(which python)" "$RUNNER_TEMP/chaquopy-shim/python"
+          echo "$RUNNER_TEMP/chaquopy-shim" >> "$GITHUB_PATH"
+          python3.13 --version
+
+      - name: Install SDK + NDK
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+
+      - name: local.properties (sdk.dir)
+        run: printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > app/android/local.properties
+
+      - name: Install JS deps
+        working-directory: app
+        run: npm ci --include=dev
+
+      - name: Build APK (arm64-only release)
+        working-directory: app/android
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+
+      - name: Verifikasi badging + staging
+        id: ver
+        run: |
+          set -euo pipefail
+          APK=$(find app/android/app/build/outputs/apk/release -name '*.apk' | head -n1)
+          V=$(grep -oE 'versionName "[^"]+"' app/android/app/build.gradle | head -n1 | cut -d'"' -f2)
+          VC=$(grep -oE 'versionCode [0-9]+' app/android/app/build.gradle | head -n1 | awk '{print $2}')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          BADGE=$("$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump badging "$APK" | head -n1)
+          echo "badging=$BADGE"
+          case "$BADGE" in
+            *"versionName='${V}'"*"versionCode='${VC}'"*) ;;
+            *) echo "::error::badging nggak cocok: $BADGE"; exit 1 ;;
+          esac
+          mkdir -p dist
+          cp "$APK" "dist/Vartanime-${V}.apk"
+          sha256sum "dist/Vartanime-${V}.apk" | awk '{print $1}' > "dist/Vartanime-${V}.apk.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: |
+            dist/Vartanime-${{ steps.ver.outputs.version }}.apk
+            dist/Vartanime-${{ steps.ver.outputs.version }}.apk.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [exe, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Susun aset + notes
+        id: notes
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p release-assets
+          cp artifacts/exe/Vartanime.exe release-assets/
+          cp "artifacts/apk/Vartanime-${VER}.apk" release-assets/
+          cp artifacts/exe/Vartanime.exe.sha256 release-assets/
+          cp "artifacts/apk/Vartanime-${VER}.apk.sha256" release-assets/
+          {
+            echo "tag=$TAG"
+            echo "version=$VER"
+            echo "title=Vartanime ${VER}"
+            EXE_SHA=$(cat release-assets/Vartanime.exe.sha256)
+            APK_SHA=$(cat "release-assets/Vartanime-${VER}.apk.sha256")
+            echo "exe_sha=$EXE_SHA"
+            echo "apk_sha=$APK_SHA"
+          } >> "$GITHUB_OUTPUT"
+          if [ -f .github/release-notes.md ]; then
+            cp .github/release-notes.md release-body.md
+          elif gh release view "$TAG" --json body -q .body > release-body.md 2>/dev/null && [ -s release-body.md ]; then
+            :
+          else
+            printf 'Vartanime %s — update dari versi sebelumnya.\n' "$VER" > release-body.md
+          fi
+          # Sisipkan SHA256 hasil build runner ke notes (placeholder diganti).
+          sed -i "s/{{EXE_SHA256}}/${EXE_SHA}/g; s/{{APK_SHA256}}/${APK_SHA}/g" release-body.md
+          cat release-body.md
+
+      - name: Buat / update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.notes.outputs.tag }}
+          TITLE: ${{ steps.notes.outputs.title }}
+        run: |
+          set -euo pipefail
+          ASSETS=(release-assets/Vartanime.exe "release-assets/Vartanime-${{ steps.notes.outputs.version }}.apk")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-body.md \
+              --draft=false
+            gh release edit "$TAG" --latest
+          else
+            ARGS=(--title "$TITLE" --notes-file release-body.md)
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              [ "${{ inputs.draft }}" = "true" ] && ARGS+=(--draft)
+              ARGS+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" "${ARGS[@]}"
+          fi
+
+      - name: Verifikasi dari GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.notes.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json tagName,name,isDraft,isPrerelease,assets \
+            --jq '{tag:.tagName,name:.name,isDraft:.isDraft,isPrerelease:.isPrerelease,assets:[.assets[]|{name,size,digest}]}'
+          gh release view "$TAG" --json isDraft -q .isDraft | grep -qx false
