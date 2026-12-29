@@ -69,6 +69,7 @@ PYINSTALLER_ARGS += [
   "--hidden-import", "vartanime.ext.pdrain",
   "--hidden-import", "vartanime.ext.yourupload",
   "--hidden-import", "vartanime.server",
+  "--hidden-import", "vartanime.update",  # di-import server._update (updater)
   "--hidden-import", "vartanime.app",
   "--hidden-import", "webview.platforms.edgechromium",
   # RN web build (react-native-web; static files diserve vartanime.server.
