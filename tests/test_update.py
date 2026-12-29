@@ -76,6 +76,34 @@ class CurrentVersionTest(unittest.TestCase):
                 os.environ['VARTANIME_VERSION'] = old
 
 
+class UserSummaryTest(unittest.TestCase):
+
+    BODY = ("Vartanime 1.0.1 — update dari 1.0.0.\n\n"
+
+            "Ringkasan singkat buat user:\n"
+            "- Nonton anime sub Indo langsung di app.\n"
+            "- Windows: Vartanime.exe.\n\n"
+            "Yang baru / berubah di 1.0.1:\n"
+            "- Mega jadi pilihan terakhir.\n\n"
+            "Catatan teknis untuk release ini:\n"
+            "- SHA256 `Vartanime.exe`: abc123\n")
+
+    def test_extracts_only_user_section(self):
+        s = upd._user_summary(self.BODY)
+        self.assertIn('Nonton anime', s)
+        self.assertIn('Vartanime.exe', s)
+        self.assertNotIn('Yang baru', s)
+        self.assertNotIn('SHA256', s)
+        self.assertNotIn('Mega jadi', s)
+
+    def test_missing_section_returns_none_and_falls_back_to_body(self):
+        self.assertIsNone(upd._user_summary('rilis tanpa seksi ringkasan'))
+        info = upd.parse_release(
+            {'tag_name': 'v2.0.0', 'body': 'catatan polos',
+             'assets': [_exe_asset()]}, cur='1.0.2', platform='windows')
+        self.assertEqual(info['notes'], 'catatan polos')
+
+
 class JobTest(unittest.TestCase):
 
     def setUp(self):

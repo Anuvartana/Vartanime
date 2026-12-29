@@ -89,6 +89,39 @@ def _asset_for(platform, assets):
   return None
 
 
+def _user_summary(body):
+  """Ambil seksi ringkasan user dari body release — bukan seluruh body.
+
+  Format rilis (ngikutin v1.0.1): ada baris "Ringkasan singkat buat user:"
+  terus bullet-bulletnya, sebelum seksi "Yang baru..." / "Catatan teknis".
+  Modal update cuma nampilin ini; teknis (SHA256, versionCode) dibuang.
+  Ga ada seksi itu → None, caller fallback ke body utuh.
+  """
+  if not body:
+    return None
+  lines = body.splitlines()
+  start = None
+  for i, ln in enumerate(lines):
+    low = ln.strip().lower().lstrip('#').strip()
+    if 'ringkasan' in low and 'user' in low:
+      start = i + 1
+      break
+  if start is None:
+    return None
+  out = []
+  for ln in lines[start:]:
+    s = ln.strip()
+    if not s:
+      if out:
+        break  # blank line pertama abis bullet = seksi berikutnya mulai
+      continue
+    low = s.lower()
+    if low.endswith(':') and 'ringkasan' not in low and not s.startswith('-'):
+      break  # heading seksi lain (Yang baru…/Catatan teknis…)
+    out.append(s)
+  return '\n'.join(out) or None
+
+
 def parse_release(data, cur=None, platform=None):
   """data = JSON /releases/latest → dict buat UI, atau None kalau ga ada aset."""
   if cur is None:
@@ -109,7 +142,9 @@ def parse_release(data, cur=None, platform=None):
     'url': asset.get('browser_download_url'),
     'size': asset.get('size', 0),
     'sha256': _parse_digest(asset.get('digest')),
-    'notes': (data.get('body') or '').strip() or None,
+    # Modal cuma nampilin ringkasan user — teknisnya dibuang di sini;
+    # fallback ke body utuh kalo rilisnya ga punya seksi itu.
+    'notes': _user_summary(data.get('body')) or (data.get('body') or '').strip() or None,
     'html_url': data.get('html_url'),
     'platform': platform,
   }
