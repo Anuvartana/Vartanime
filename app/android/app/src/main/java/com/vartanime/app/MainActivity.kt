@@ -41,6 +41,9 @@ class MainActivity : ReactActivity() {
       if (!Python.isStarted()) {
         Python.start(AndroidPlatform(this))
       }
+      // Versi jalan buat updater: BuildConfig.VERSION_NAME (build.gradle
+      // versionName) — sumber yang sama yang dipake installer Android.
+      System.setProperty("vartanime.version", BuildConfig.VERSION_NAME)
       Python.getInstance().getModule("backend_launcher")
         .callAttr("start", filesDir.absolutePath)
     } catch (e: Exception) {

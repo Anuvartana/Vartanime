@@ -33,10 +33,35 @@ def _normalize(v):
   return tuple(int(x) for x in m.groups())
 
 
+def _version_from_java_property():
+  # Android: MainActivity set system property "vartanime.version" dari
+  # BuildConfig.VERSION_NAME sebelum backend start. Chaquopy: baca lewat
+  # java.lang.System.getProperty. Di luar Android selalu None.
+  try:
+    from java import jclass
+    v = jclass('java.lang.System').getProperty('vartanime.version')
+    return str(v) if v else None
+  except Exception:
+    return None
+
+
 def current_version():
   env = os.environ.get('VARTANIME_VERSION', '').strip()
   if env:
     return env.lstrip('vV')
+  jv = _version_from_java_property()
+  if jv and jv != '0.0.0':
+    return jv.lstrip('vV')
+  # __init__.__version__ = permukaan versi ke-6 (ikut dibump bareng
+  # pyproject/version_info/app.json/package.json/build.gradle — grep
+  # string versi lama buat nyari semuanya). Diprioritaskan dari metadata
+  # karena metadata paket belum tentu kebawa rapi di exe PyInstaller.
+  try:
+    from . import __version__
+    if __version__ and __version__ != '0.0.0':
+      return __version__
+  except Exception:
+    pass
   try:
     from importlib.metadata import version as _pkg_version
     return _pkg_version('vartanime')
@@ -163,20 +188,33 @@ def _sha256_file(path):
 
 # ── Install ───────────────────────────────────────────────────────────────
 def _install_windows(new_exe):
-  """Exe yang lagi jalan ke-lock → helper cmd nunggu mati, ganti, restart."""
+  """Exe yang lagi jalan ke-lock → helper cmd nunggu PID mati, ganti, restart.
+
+  Urutan penting: helper ditulis + di-spawn DULU (dia nunggu), baru proses
+  ini exit — kalau exit duluan, helper bisa jalan sebelum file ke-unlock
+  dan rename gagal diam-diam. Exit-nya pakai os._exit: webview/server
+  thread daemon nggak perlu cleanup rapi buat restart.
+  """
+  if not getattr(sys, 'frozen', False):
+    # Dev mode (python -m vartanime): sys.executable = interpreter — jangan
+    # pernah nimpa itu. Update cuma masuk akal di exe PyInstaller.
+    return {'ok': False, 'error': 'Update exe cuma jalan di build Vartanime.exe (bukan dev mode).'}
   target = sys.executable  # exe PyInstaller yang sedang jalan
   # ponytail: helper .cmd di %TEMP% — simpel, tanpa proses kedua di bundle.
   tmp = os.environ.get('TMPDIR') or os.environ.get('TEMP') or os.path.expanduser('~')
   helper = os.path.join(tmp, 'vartanime-update.cmd')
   script = (
     '@echo off\r\n'
-    'timeout /t 2 /nobreak >nul\r\n'
+    f':wait\r\n'
+    f'tasklist /FI "PID eq {os.getpid()}" 2>nul | find "{os.getpid()}" >nul\r\n'
+    f'if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait)\r\n'
     f'move /y "{new_exe}" "{target}" >nul\r\n'
     f'start "" "{target}"\r\n'
   )
   with open(helper, 'w', encoding='utf-8', newline='') as f:
     f.write(script)
   subprocess.Popen(['cmd', '/c', helper], creationflags=0x08000000)  # CREATE_NO_WINDOW
+  threading.Timer(0.6, lambda: os._exit(0)).start()
   return {'ok': True, 'restarting': True}
 
 
