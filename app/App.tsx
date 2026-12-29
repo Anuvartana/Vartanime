@@ -268,12 +268,15 @@ function AppInner() {
     return () => { alive = false }
   }, [])
 
-  // In-app updater: cek versi sekali pas mount (backend nge-cache 1 jam).
-  // Ada versi baru → modal. Offline/error → diam (updateInfo null).
+  // In-app updater: cek sekali pas mount (backend nge-cache 1 jam).
+  // Ada versi baru → modal + badge "(update tersedia)" di samping logo —
+  // badge tetep ada walau modal ditutup, klik badge → modal nongol lagi.
+  const [updateBadge, setUpdateBadge] = useState<UpdateInfo | null>(null)
+  const [updateOpen, setUpdateOpen] = useState(false)
   useEffect(() => {
     let alive = true
     api.updateStatus()
-      .then(r => { if (alive && r.update_available) setUpdateInfo(r) })
+      .then(r => { if (alive && r.update_available) { setUpdateInfo(r); setUpdateBadge(r); setUpdateOpen(true) } })
       .catch(() => {})
     return () => { alive = false }
   }, [])
@@ -950,7 +953,8 @@ function AppInner() {
       {Platform.OS !== 'web' && <StatusBar style={C.statusBar} />}
       <AmbientGlow />
 
-      <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} themeName={themeName} onToggleTheme={toggleTheme} />
+      <Topbar query={query} setQuery={setQuery} onSubmit={submit} onHome={goHome} themeName={themeName} onToggleTheme={toggleTheme}
+              updateAvailable={!!updateBadge} onUpdateBadge={() => setUpdateOpen(true)} />
 
       {desktop && (view === 'home' || view === 'list' || view === 'history') && (
         <DesktopTabs view={view} homeTab={homeTab} onSwitchTab={switchTab}
@@ -1055,10 +1059,10 @@ function AppInner() {
 
       <JobToasts />
 
-      {updateInfo && (
+      {updateInfo && updateOpen && (
         <UpdateModal info={updateInfo} job={updateJob}
                      onJob={setUpdateJob}
-                     onClose={() => { setUpdateInfo(null); setUpdateJob(null) }} />
+                     onClose={() => { setUpdateOpen(false); setUpdateJob(null) }} />
       )}
     </View>
   )
@@ -1076,14 +1080,23 @@ interface TopbarProps {
   onHome: () => void
   themeName: ThemeName
   onToggleTheme: () => void
+  updateAvailable?: boolean
+  onUpdateBadge?: () => void
 }
 
 // ponystail: padding atas status bar — StatusBar.currentHeight cuma reliable di Android
 const ANDROID_SB_TOP = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 24) : 0
 
-function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme }: TopbarProps) {
+function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme, updateAvailable, onUpdateBadge }: TopbarProps) {
   const { C, s } = useTheme()
   const { desktop, width } = useBrk()
+  // Badge "(update tersedia)" di kanan tulisan logo — klik → modal update
+  // nongol lagi. Tetep nempel walau modal abis ditutup ("nanti aja").
+  const badge = !!updateAvailable && (
+    <Pressable onPress={onUpdateBadge} hitSlop={8} accessibilityLabel="Update tersedia, ketuk untuk melihat">
+      <Text style={s.updateBadge}>(update tersedia)</Text>
+    </Pressable>
+  )
   const themeBtn = (
     <Pressable style={s.iconBtn} onPress={onToggleTheme} hitSlop={8}
                accessibilityLabel={themeName === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}>
@@ -1096,6 +1109,7 @@ function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme }:
       <View style={[s.topbar, { paddingTop: ANDROID_SB_TOP, paddingVertical: 0 }]}>
         <View style={s.topbarInner}>
           <LogoButton onPress={onHome} />
+          {badge}
           <SearchBox query={query} setQuery={setQuery} onSubmit={onSubmit}
                      style={{ flex: 1, maxWidth: 360, marginLeft: 'auto' }} />
           {themeBtn}
@@ -1107,7 +1121,10 @@ function Topbar({ query, setQuery, onSubmit, onHome, themeName, onToggleTheme }:
   return (
     <View style={[s.topbar, { paddingTop: ANDROID_SB_TOP + 10 }]}>
       <View style={s.topbarRow}>
-        <LogoButton onPress={onHome} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <LogoButton onPress={onHome} />
+          {badge}
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           {themeBtn}
           {width <= 480 && (

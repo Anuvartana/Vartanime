@@ -88,6 +88,9 @@ export function createStyles(C: Theme, ui: UiScale) {
     elevation: 6,
   },
   logoText: { fontFamily: F.head, fontSize: 18, letterSpacing: 0.5, color: C.fg },
+  // Badge "(update tersedia)" di kanan logo — kecil, merah, biar mata
+  // langsung nangkep tanpa teriak. Klik → modal update nongol lagi.
+  updateBadge: { fontFamily: F.bodySemibold, fontSize: 11, color: C.danger, marginLeft: -6 },
   iconBtn: {
     width: 40, height: 40, borderRadius: 20,
     alignItems: 'center', justifyContent: 'center',
