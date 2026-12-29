@@ -81,6 +81,12 @@ PYINSTALLER_ARGS += [
 ]
 
 if __name__ == "__main__":
+  # stdout runner Windows bisa cp1252 (bukan UTF-8) — emoji di print()
+  # bikin UnicodeEncodeError sebelum PyInstaller jalan. Paksa UTF-8.
+  import sys as _sys
+  if _sys.stdout.encoding and _sys.stdout.encoding.lower() != 'utf-8':
+    _sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    _sys.stderr.reconfigure(encoding='utf-8', errors='replace')
   print("⚙ Building Vartanime.exe with PyInstaller...")
   subprocess.run(PYINSTALLER_ARGS, check=True)
   exe = Path("dist/Vartanime.exe")
