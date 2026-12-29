@@ -173,9 +173,14 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           BADGE=$("$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump badging "$APK" | head -n1)
           echo "badging=$BADGE"
+          # aapt2 urutannya versionCode dulu baru versionName — cek terpisah.
           case "$BADGE" in
-            *"versionName='${V}'"*"versionCode='${VC}'"*) ;;
-            *) echo "::error::badging nggak cocok: $BADGE"; exit 1 ;;
+            *"versionCode='${VC}'"*) ;;
+            *) echo "::error::versionCode badging nggak cocok (gradle=$VC): $BADGE"; exit 1 ;;
+          esac
+          case "$BADGE" in
+            *"versionName='${V}'"*) ;;
+            *) echo "::error::versionName badging nggak cocok (gradle=$V): $BADGE"; exit 1 ;;
           esac
           mkdir -p dist
           cp "$APK" "dist/Vartanime-${V}.apk"
